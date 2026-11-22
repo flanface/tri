@@ -21,7 +21,14 @@ def validate_review(r: Review, catalog: Catalog, strict_capacity: bool = True) -
             raise ReviewError(f"remove of absent item {o.item_id}")
         if o.action == Action.ADD and o.item_id in orig:
             raise ReviewError(f"add of present item {o.item_id}")
-        if o.action != Action.IFFY and o.reason is None:
+        if o.action == Action.ENDORSE:
+            if o.item_id not in orig:
+                raise ReviewError(f"endorse of absent item {o.item_id}")
+            if o.reason is None and not (o.note or "").strip():
+                raise ReviewError(f"endorse {o.item_id} needs a reason")
+            if o.reason is not None and o.reason not in ADD_REASONS:
+                raise ReviewError(f"{o.reason.value} is not an endorsement reason")
+        if o.action not in (Action.IFFY, Action.ENDORSE) and o.reason is None:
             raise ReviewError(f"{o.action.value} {o.item_id} missing reason")
         if o.reason in RELATIONAL_REASONS and not o.related:
             raise ReviewError(f"{o.reason.value} on {o.item_id} needs related item(s)")
@@ -50,7 +57,7 @@ def validate_review(r: Review, catalog: Catalog, strict_capacity: bool = True) -
         except ValueError:
             raise ReviewError(f"strength must be 'weak' or 'strong' on {o.item_id}")
         if o.reason == Reason.GENERALLY_GOOD:
-            if o.action != Action.ADD:
+            if o.action not in (Action.ADD, Action.ENDORSE):
                 raise ReviewError(f"generally good is a reason for adds, not removes ({o.item_id})")
             if catalog.items[o.item_id].kind != Kind.TALENT:
                 raise ReviewError(f"generally good applies to talents; {o.item_id} is a mantra")

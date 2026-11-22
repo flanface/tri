@@ -51,7 +51,7 @@ from .color import paint_embed, paint_msg
 from .commands import register
 from .config import Settings
 from .db import StoreError, SupabaseStore
-from .embeds import clip, digest_text, draft_text, review_embed, sync_text
+from .embeds import clip, draft_text, review_embed, sync_text
 from .guilds import GuildConfig, GuildConfigStore
 from .links import BuildFetcher, BuildLinkError, parse_build_link
 from .questions import parse_answers, render_sheet, Session
@@ -215,7 +215,6 @@ class TriBot(discord.Client):
     def start_sync_loop(self) -> None:
         """Passive sync: every GAMEDATA_SYNC_HOURS, check pocamind/data and extend
         the model to new talents and mantras (unrated, no refit). 0 = off."""
-        self.start_digest_loop()
         hours = float(getattr(self.settings, "gamedata_sync_hours", 0) or 0)
         if hours <= 0 or (self._sync_task and not self._sync_task.done()):
             return
@@ -270,43 +269,6 @@ class TriBot(discord.Client):
                     await ch.send(clip(text, 1990), allowed_mentions=NO_PINGS)
             except Exception:
                 log.warning("could not post the sync summary in %s", getattr(guild, "id", "?"))
-
-    # ------------------------------------------------------------ fact digest
-    def start_digest_loop(self) -> None:
-        """Every FACTS_DIGEST_DAYS, post the facts certified and retired since the
-        last digest to every review log channel. 0 = off."""
-        days = float(getattr(self.settings, "facts_digest_days", 0) or 0)
-        if days <= 0 or (getattr(self, "_digest_task", None) and not self._digest_task.done()):
-            return
-        self._digest_task = asyncio.create_task(self._digest_loop(days))
-
-    async def _digest_loop(self, days: float) -> None:
-        import time as _t
-        await asyncio.sleep(120)
-        while True:
-            since = _t.time() - days * 86400
-            try:
-                if self.svc is not None:
-                    r = await self.model_call(self.svc.insight, "digest", since=since)
-                    text = digest_text(r["data"])
-                    if text:
-                        await self.announce(text)
-            except asyncio.CancelledError:
-                raise
-            except Exception:
-                log.exception("fact digest")
-            await asyncio.sleep(days * 86400)
-
-    async def announce(self, text: str) -> None:
-        """Post a message to every configured review log channel."""
-        for guild in self.guilds_list():
-            try:
-                g = await self.guild_cfg.get(guild.id)
-                ch = guild.get_channel(g.log_channel_id) if g.log_channel_id else None
-                if ch is not None:
-                    await ch.send(clip(text, 1990), allowed_mentions=NO_PINGS)
-            except Exception:
-                log.warning("could not post in %s", getattr(guild, "id", "?"))
 
     async def load_model(self) -> None:
         """Load the run and the stored reviews off the login path, logging each step."""

@@ -92,11 +92,11 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
         await say(inter, "No builds are waiting for review. `/review build:` reviews any build by link or id.",
                   ephemeral=False)
 
-    async def op(inter, action, item, strength=None, reason=None, related=()):
+    async def op(inter, action, item, strength=None, reason=None, related=(), note=None):
         if not await reviewer(inter):
             return
         try:
-            o = bot.desk.add_op(inter.user.id, action, item, bot.svc, strength, reason, related)
+            o = bot.desk.add_op(inter.user.id, action, item, bot.svc, strength, reason, related, note=note)
         except DraftError as e:
             return await say(inter, str(e))
         d = bot.desk.draft(inter.user.id)
@@ -124,6 +124,12 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
     async def add(inter: discord.Interaction, item: str, strength: app_commands.Choice[str],
                   reason: Optional[app_commands.Choice[str]] = None, related: Optional[str] = None):
         await op(inter, "add", item, strength.value, reason.value if reason else None, [related] if related else [])
+
+    @tree.command(name="endorse", description="[!] Explain why a current pick belongs")
+    @app_commands.guild_only()
+    @app_commands.autocomplete(item=ac_in_build)
+    async def endorse(inter: discord.Interaction, item: str, reason: str):
+        await op(inter, "endorse", item, note=reason)
 
     @tree.command(name="iffy", description="[=] Mark an item iffy")
     @app_commands.guild_only()

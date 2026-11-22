@@ -21,6 +21,8 @@ another issue is that while the selection of foundational and conceptuall centra
 
 Hard game constraints (requirements, prerequisites, exclusions, the talent cap and mantra slots) and hand-authored rules filter or force items. Every other item gets one score that combines the fitted field, the pick rate of nearby builds and the reviews in reach. Slots are then filled by score. A review acts as soon as it is stored, with no refit, and reproduces on its own build; when two reviews of near-identical builds disagree, the newer one wins.
 
+An endorsement records why an existing pick stays without editing the build. In a review reply, use `! 3 // reason` to endorse pick 3.
+
 ## Interpretability
 
 For the concept space projection:
@@ -39,18 +41,16 @@ For the concept space projection:
 
 ## Interactive graphs
 
-The concept space, the archetype atlas and the worth spaces are on the [project site](https://flanface.github.io/tri/), one tab each. Every graph turns, zooms and pans, and its command box finds a build, item, locator or centre by name; on the worth tabs a name adds that item's vector from the origin. Rebuild with `python -m bot.site build` after a refit and commit `site/`.
+The [project site](https://flanface.github.io/tri/) hosts the concept space, archetype atlas, worth space and relative worth space. Drag to rotate, zoom, or search for a build or item. To update the graphs, run `python -m bot.site build --run runs/<run-id>` from the repository root and push the updated `site/` directory. GitHub Pages must use **GitHub Actions** as its publishing source. The build uses the saved run and review tables, not `builds.json`. Use `--no-tables` for a run-only site.
 
 ## Learning notebooks
 
-Interactive notebooks in [notebooks/](notebooks) replace the written docs. Install with `pip install -e ".[notebooks]"` and run `jupyter lab notebooks`.
+The [notebooks](notebooks) explain the review-based predictor using small, runnable examples. No corpus or database is needed. Install with `pip install -e ".[notebooks]"` and run `jupyter lab notebooks`.
 
-- [Start here](notebooks/00_start_here.ipynb)
-- [The public API](notebooks/01_api.ipynb)
-- [Similarity, the chasm and supersession](notebooks/02_similarity_and_chasm.ipynb)
-- [Reach, the logit and selection](notebooks/03_reach_and_the_logit.ipynb)
-- [Evaluation and measured numbers](notebooks/04_evaluation.ipynb)
-- [Bot setup, hosting and the graph site](notebooks/05_bot_setup.ipynb)
+- [Reviews as claims](notebooks/01_review_claims.ipynb)
+- [Locality, chasms and recency](notebooks/02_locality_and_recency.ipynb)
+- [Review scoring](notebooks/03_review_score.ipynb)
+- [Feasible prediction](notebooks/04_feasible_prediction.ipynb)
 
 ## Acknowledgements
 

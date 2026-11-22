@@ -79,7 +79,6 @@ class Settings:
     run_remote: str = ""                 # TRI_RUN_REMOTE: latest | run name (Supabase Storage)
     reload_swap: bool = False            # TRI_RELOAD_SWAP: hold two models during /model reload
     reload_sync: bool = True             # RELOAD_SYNC: /model reload also syncs game data before the database
-    facts_digest_days: float = 0.0       # FACTS_DIGEST_DAYS: post new and retired facts to the review log every N days (0 off)
     message_content: bool = False        # privileged intent: read replies even with ping on reply off
     command_timeout: float = 90.0
     health_port: Optional[int] = None
@@ -119,7 +118,6 @@ class Settings:
                    user_app=_user_app(e.get("USER_APP", "anyone")),
                    pool_pop=(e.get("POOL_POP", "1") or "1").strip().lower() not in ("0", "false", "no", "off"),
                    placement_inset=(e.get("PLACEMENT_INSET") or "1").strip().lower() not in ("0", "false", "no", "off"),
-                   facts_digest_days=float(e.get("FACTS_DIGEST_DAYS") or 0),
                    min_place_talents=int(e.get("MIN_PLACE_TALENTS") or 15),
                    reload_sync=(e.get("RELOAD_SYNC") or "1").strip().lower() not in ("0", "false", "no", "off"),
                    message_content=e.get("TRI_MESSAGE_CONTENT", "0").strip().lower() in ("1", "true", "yes", "on"),

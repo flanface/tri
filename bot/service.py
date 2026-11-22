@@ -495,7 +495,7 @@ class ModelService(CatalogHelpers):
         solved again without them, so every slot is still filled."""
         if caution == "off" or not self.tri.cfg.caution.enabled:
             return result, dict(mode="off", held=[], questions=[], sufficient=True)
-        result, c = self.tri.settle(b, mode, archetype, answers, result=result, **kw)
+        result, c = self.tri.settle(b, mode, archetype, answers, result=result, ask=caution == "ask", **kw)
         d = c.to_dict()
         if caution != "ask":
             d["questions"] = []
@@ -612,5 +612,4 @@ class ModelService(CatalogHelpers):
         """Archetypes, facts and stream views (bot.insight)."""
         from .insight import insight
         return insight(self, kind, **kw)
-
 

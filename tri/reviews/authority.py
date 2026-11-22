@@ -155,9 +155,10 @@ class ReviewLedger:
             if o.item_id in neutral:
                 continue
             st = o.strength.value if o.strength else None
-            label = {Action.ADD: "add", Action.REMOVE: "remove", Action.IFFY: "iffy"}[o.action]
+            label = {Action.ADD: "add", Action.REMOVE: "remove", Action.IFFY: "iffy", Action.ENDORSE: "keep"}[o.action]
             out.append(Claim(r.review_id, k, o.item_id, label, o.reason.value if o.reason else None, j,
-                             strength=st, related=tuple(o.related or ())))
+                             strength=st, related=tuple(o.related or ()),
+                             origin="explicit" if o.action == Action.ENDORSE else "review"))
             marked.add(o.item_id)
         echo = made_by_tri(r.original)                     # tri's own picks, echoed back
         for it in r.original.items():
@@ -280,7 +281,7 @@ class ReviewLedger:
                     # "generally good" one competes with local claims by build similarity,
                     # so a removal on a different archetype stands
                     sim = 1.0 if (new.broken or old.broken) else self.similarity(old.review_id, new.review_id)
-                    if new.label == "keep" and old.label in ("add", "remove") and \
+                    if new.label == "keep" and new.origin != "explicit" and old.label in ("add", "remove") and \
                             self.similarity(old.review_id, new.review_id) < self.cfg.sim_same:
                         continue                          # an unmarked pick overrides an operation on the same build only
                     f = self._factor(sim)

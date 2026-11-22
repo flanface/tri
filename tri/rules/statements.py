@@ -1,32 +1,15 @@
-"""Rules and facts as two kinds of nontrivial statement.
-
-  rules   how the model generates completions and answers: the hard rules
-          (cap, slots, capacity, requirements, locks, weapons, benchmarks,
-          review authority) and the mined pass and review rules.
-  facts   what the concept space and the meta look like (tri.facts).
-
-Both are symbolic. Statements a baseline makes trivial (tri.triviality) are
-dropped. lookup(...) gathers what tri knows about one talent or mantra: its
-pocamind/data entry, its worth per archetype, the rules that touch it and
-useful counts (pick rate, hole/gem status).
-"""
+"""Symbolic model rules and item lookup."""
 from __future__ import annotations
 
 import json
 from functools import lru_cache
-from typing import List, Optional
-
-import numpy as np
+from typing import Optional
 
 from tri.data import path as _data_path
 
 RULE_SYMBOLS = ("T talents · M mantras · m cap-lowering mantras · cap = 76 − 2m · ⇒ then · ∧ and · ∨ or · "
                 "¬ not · ⊥ works against · ⊕ exclusive · pre(x) prerequisites · req_s(x) requirement · "
                 "σ logistic · κ gain · w worth · [F] foundational [C] central [X] exclusion [R] review")
-FACT_SYMBOLS = ("A, B archetypes · P(x | A) share of A taking x · w(x) worth · Δw change in worth · "
-                "↔ differ · d² squared distance · ⇒ raises/lowers · hole: high P, reviews remove · "
-                "gem: low P, reviews add · p fluke chance")
-
 HARD = (
     ("cap", "|T| ≤ 76 − 2m,  m = |{x ∈ M : type(x) ∉ {monster, oath, faction}}|"),
     ("slots", "M fits slots(B) = 3 combat + 1 mobility + 1 support + 1 wildcard (+1 wildcard Neuroplasticity, "
@@ -111,7 +94,7 @@ def entry(item: str, kind: Optional[str] = None) -> Optional[dict]:
     return None
 
 
-def lookup(tri, item: str, at=None, miner=None, facts=None) -> dict:
+def lookup(tri, item: str) -> dict:
     """What tri knows about one item (see the module docstring)."""
     from tri.core.types import Kind
     c = tri.catalog
@@ -121,22 +104,5 @@ def lookup(tri, item: str, at=None, miner=None, facts=None) -> dict:
                prerequisites=list(it.prerequisites) if it else [], exclusive=list(it.exclusive_with) if it else [])
     if it is not None and it.kind == Kind.MANTRA:
         out.update(slot=c.mantra_slot(item) or "wildcard", lowers_cap=bool(c.lowers_cap(item)))
-    rows: List[dict] = []
-    if at is not None and miner is not None and item in c.index:
-        t = c.index[item]
-        for a in range(len(at.names)):
-            if at.count[a] == 0 or np.isnan(miner.M[a, t]):
-                continue
-            rows.append(dict(archetype=at.names[a], worth=round(float(miner.M[a, t]), 3),
-                             pick=round(float(np.nan_to_num(miner.R[a, t])), 3),
-                             available=round(float(miner.Av[a, t]), 3), builds=int(at.count[a])))
-        rows.sort(key=lambda r: -r["worth"])
-        av = at.avail[:, t]
-        out["pick_rate"] = round(float((at.X[:, t] & av).sum() / max(av.sum(), 1)), 3)
-    out["worth"] = rows
     out["rules"] = model_rules(tri, item, limit=12, hard=False)["rules"]
-    fs = [f for f in (facts or []) if item in (f.items or [])]
-    out["holes"] = [f.archetype for f in fs if f.family in ("hole", "trap")]
-    out["gems"] = [f.archetype for f in fs if f.family == "gem"]
-    out["facts"] = [dict(family=f.family, symbol=f.symbol, status=f.status) for f in fs[:6]]
     return out

@@ -254,7 +254,7 @@ class ReviewDesk:
             raise DraftError(f"{name} already has an operation; /undo it first.")
         act = Action(action)
         in_build = name in b.item_set()
-        if act in (Action.REMOVE, Action.IFFY) and not in_build:
+        if act in (Action.REMOVE, Action.IFFY, Action.ENDORSE) and not in_build:
             raise DraftError(f"{name} is not in this build.")
         if act == Action.ADD:
             if in_build:
@@ -291,12 +291,22 @@ class ReviewDesk:
             r = Reason(reason) if reason else Reason.SIDEGRADE
             if r != Reason.SIDEGRADE:
                 raise DraftError("The iffy reason is SG (sidegrade to > item).")
-        elif act == Action.ADD:
+        elif act == Action.ENDORSE and not reason:
+            if not (note or "").strip() or related:
+                raise DraftError("Give a reason, e.g. `! 3 // keeps the combo consistent` or `! 3 SY > 4`.")
+            op["note"] = note.strip()
+            d.ops.append(op)
+            self.touch(d)
+            self.save()
+            return op
+        elif act in (Action.ADD, Action.ENDORSE):
             r = Reason(reason) if reason else (Reason.SYNERGY_WITH if related else Reason.NECESSARY_FOR_ARCHETYPE)
             if r == Reason.GENERALLY_GOOD and svc.catalog.items[name].kind != Kind.TALENT:
                 raise DraftError(f"'Generally good' marks foundational talents; {name} is a mantra.")
             if r in REMOVE_ONLY_REASONS or r in IFFY_REASONS:
                 raise DraftError(f"'{r.value}' is not a reason for adds.")
+            if act == Action.ENDORSE and r not in ADD_REASONS:
+                raise DraftError(f"'{r.value}' is not an endorsement reason.")
         else:
             if not reason:
                 raise DraftError("A remove needs a reason.")
@@ -422,8 +432,8 @@ class ReviewDesk:
     def review(self, d: Draft, catalog) -> Tuple[Review, List[str]]:
         ops = [Operation(action=Action(o["action"]), item_id=o["item_id"], strength=Strength(o["strength"]),
                          reason=Reason(o["reason"]) if o.get("reason") else None,
-                         related=list(o.get("related") or []), group=o.get("group"))
-               for o in d.ops if o.get("action") in ("add", "remove", "iffy")]
+                         related=list(o.get("related") or []), group=o.get("group"), note=o.get("note"))
+               for o in d.ops if o.get("action") in ("add", "remove", "iffy", "endorse")]
         now = time.time()
         rid = f"pool-{d.pool_id}"
         r = Review(review_id=rid, original=d.build_obj(), operations=ops,
@@ -501,6 +511,8 @@ def describe_op(o: dict, labels: Optional[Dict[str, str]] = None) -> str:
     from .wire import REASON_LABELS
     labels = labels or REASON_LABELS
     tail = f"  // {o['note']}" if o.get("note") else ""
+    if o["action"] == "endorse" and not o.get("reason"):
+        return f"endorse {o['item_id']}" + tail
     if o["action"] == "iffy":
         if o.get("reason"):
             return (f"iffy {o['item_id']} ({o['strength']}): {labels.get(o['reason'], o['reason'])} "

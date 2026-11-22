@@ -1,6 +1,7 @@
 """PassEngine methods: review of full builds and assembling alternatives."""
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import List, Optional, Sequence, Set
 
 from tri.core.types import Build
@@ -24,6 +25,10 @@ class _Reviewing:
     def _offers(self, s: _Sit, sel: Set[str], fixed: Set[str]) -> List[dict]:
         """The other side of every sidegrade the answer is committed to: picks
         to remove (not those required or pinned) and the feasible picks to add."""
+        def missing(picks):
+            probe = replace(s, ctx=replace(s.ctx, items=set(picks)), req_why=dict(s.req_why))
+            return set(self._required(probe, picks, set())) - picks
+
         out = []
         for g in self._sides(sel, s):
             side = g.side(sel)
@@ -41,6 +46,11 @@ class _Reviewing:
             if g.leaning(trial) * side >= 0:            # the swap must actually change sides
                 continue
             if not add:
+                continue
+            if any(not self.c.prereqs_met(it, trial | s.outside) for it in sel & trial
+                   if self.c.prereqs_met(it, sel | s.outside)):
+                continue
+            if missing(trial) - missing(sel):
                 continue
             sh_have, sh_other = (g.share_a, g.share_b) if side > 0 else (g.share_b, g.share_a)
             out.append(dict(region=s.mode, name=s.name, remove=rem, add=add,

@@ -6,7 +6,7 @@ sheet:
     1. Archetype? gank / chime
     2. Martyr central? yes / no / not sure
     3. Weapon class? fist / spear
-    4. Want Exhaustion Strike? yes / no
+    4. Prefer Exhaustion Strike to Revenge? yes / no
 
 The asker answers by number, on one line or several:
 
@@ -59,11 +59,11 @@ def render_sheet(questions: Sequence[dict], title: str = "", round_no: int = 0, 
     for i, q in enumerate(questions, 1):
         k, opts = q.get("kind"), [str(o).lower() for o in (q.get("options") or [])]
         if k == "archetype":
-            line = "Archetype? " + " / ".join(opts)
+            line = "Main concept? " + " / ".join(opts)
         elif k == "weapon":
             line = "Weapon? " + (" / ".join(opts) + ", or the weapon's name" if opts else "the weapon's name or class")
         elif k == "want":
-            line, opts = f"Want {q.get('item')}? yes / no", ["yes", "no"]
+            line, opts = f"{q['text']} yes / no", ["yes", "no"]
         else:
             line, opts = f"{q.get('item') or q['text']} central? yes / no / not sure", ["yes", "no"]
         out.append(f"{i}. {line}")
@@ -121,12 +121,16 @@ def parse_answers(text: str, questions: Sequence[dict],
                             f"{(q.get('options') or ['name'])[0]}`")
             return
         it = q["item"]
-        if q.get("kind") == "want":                  # do you want the held add?
+        if q.get("kind") == "want":
             if val is None:
                 p.want.pop(it, None)
+                if q.get("alternative"):
+                    p.want.pop(q["alternative"], None)
                 p.unsure.add(q["key"])
             else:
                 p.want[it] = val
+                if q.get("alternative"):
+                    p.want[q["alternative"]] = not val
                 p.unsure.discard(q["key"])
             p.answered.add(q["key"])
             p.lines.append(f"want {it}: {'yes' if val else 'no' if val is False else 'not sure'}")

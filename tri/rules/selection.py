@@ -68,6 +68,8 @@ def _cases(reviews, ledger, catalog, groups, family_of, cfg) -> Dict[str, List[t
             w = ow * strength_weight(o.strength)
             if o.action == Action.ADD:
                 sig.append((o.item_id, 1, w, "op"))
+            elif o.action == Action.ENDORSE:
+                sig.append((o.item_id, 1, w * cfg.keep_weight, "keep"))
             elif o.action == Action.REMOVE and o.reason not in SPACE_REASONS:
                 sig.append((o.item_id, -1, w, "op"))
         if not made_by_tri(r.original):
@@ -136,4 +138,3 @@ def selection_report(sel: Rulebook) -> dict:
     return dict(rules=len(sel.rules), active=len(sel.active()),
                 by_status=dict(Counter(v.get("status") for v in ev.values())),
                 authored=sum(1 for r in sel.rules if r.source == "authored"))
-

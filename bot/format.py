@@ -17,9 +17,9 @@ from typing import Callable, Dict, Iterable, List, Optional
 from .wire import REASON_LABELS
 from tri.api import weapon_label as wlabel
 
-MARK = {"add": "[+]", "remove": "[-]", "iffy": "[=]", "overturn": "[x]", "uphold": "[v]"}
-ORDER = {"add": 0, "remove": 1, "iffy": 2, "overturn": 3, "uphold": 3}
-LEGEND = "[+] add   [-] remove   [=] iffy"
+MARK = {"add": "[+]", "remove": "[-]", "iffy": "[=]", "endorse": "[!]", "overturn": "[x]", "uphold": "[v]"}
+ORDER = {"add": 0, "remove": 1, "endorse": 2, "iffy": 3, "overturn": 4, "uphold": 4}
+LEGEND = "[+] add   [-] remove   [=] iffy   [!] endorse"
 NAME_MAX = 28
 PASS_TAGS = {"foundational": "(foundational)", "central": "(central)", "archetype": "(archetype)", "luxury": "(luxury)",
              "review": "(review)"}
@@ -48,7 +48,7 @@ def reason_text(o: dict) -> str:
     if o.get("related"):
         lab += " " + ", ".join(map(wlabel, o["related"]))
     lab += _pass_tag(o, lab)
-    if o.get("note") and o["action"] in ("add", "remove"):
+    if o.get("note") and o["action"] in ("add", "remove", "endorse"):
         lab += f'  // {o["note"]}'
     return lab
 
@@ -195,7 +195,7 @@ def review_summary(body: dict, kind_of: Callable[[str], Optional[str]] = lambda 
 #: Sheet groups, in display order: (action, kind, title). Kind None = any kind.
 GROUPS = (("add", "mantra", "Mantra additions"), ("add", "talent", "Talent additions"),
           ("remove", "mantra", "Mantra removals"), ("remove", "talent", "Talent removals"),
-          ("iffy", None, "Iffy picks"))
+          ("endorse", None, "Endorsements"), ("iffy", None, "Iffy picks"))
 FIELD_MAX = 1024          # Discord: characters per embed field value
 EMBED_MAX = 5800          # Discord: 6000 characters per embed, with room for title and footer
 

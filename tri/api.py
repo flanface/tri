@@ -15,7 +15,6 @@ bool, None):
     complete_build(tri, build)           -> answer     # fill to the talent cap and mantra slots
     dry_insert(tri, review, probes=())   -> dict       # what one review would change (non-mutating)
     agreement(tri)                       -> dict       # each review reproduced on its own build
-    evaluate(tri, workers=2)             -> dict       # leave-one-build-out F1 with bootstrap SEs
 
 Objects and helpers re-exported for callers that need them (types, codecs,
 views, rule language, game data readers) are listed in __all__. Names are
@@ -59,7 +58,7 @@ _EXPORTS: Dict[str, tuple] = {
     "AuthoredRules": ("tri.rules.authored", "AuthoredRules"),
     "RuleSyntaxError": ("tri.rules.language", "RuleSyntaxError"),
     "statements": ("tri.rules.statements", None),
-    "FACT_SYMBOLS": ("tri.rules.statements", "FACT_SYMBOLS"), "RULE_SYMBOLS": ("tri.rules.statements", "RULE_SYMBOLS"),
+    "RULE_SYMBOLS": ("tri.rules.statements", "RULE_SYMBOLS"),
     "change_margin": ("tri.infer.draft", "change_margin"), "norm_class": ("tri.infer.focus", "norm_class"),
     "active": ("tri.infer.active", None),
     # records and builder formats (pure parsers; no HTTP)
@@ -67,25 +66,22 @@ _EXPORTS: Dict[str, tuple] = {
     "PipelineConfig": ("tri.sources.defs", "PipelineConfig"), "parse_record": ("tri.sources.pipeline", "parse_record"),
     "freeze_record": ("tri.sources.record", "freeze"),
     # analysis and views
-    "categorize": ("tri.analysis.categorize", None), "facts": ("tri.analysis.facts", None),
-    "FactBook": ("tri.analysis.facts", "FactBook"), "stream": ("tri.analysis.stream", None),
+    "categorize": ("tri.analysis.categorize", None),
     "figure": ("tri.views.figure", None), "plots": ("tri.views.plots", None), "insight": ("tri.views.insight", None),
     "export_depth": ("tri.views.depth", "export"), "interactive_page": ("tri.views.interactive", "page"),
-    # process helpers, evaluation
+    # process helpers
     "accel": ("tri.model.accel", None), "release": ("tri.runtime", "release"), "cpu_quota": ("tri.runtime", "cpu_quota"),
-    "evaluation": ("tri.evaluation", None),
     "VERSION": ("tri.version", "VERSION"),
 }
 
 _CALLS = ("load_run", "with_memory", "with_reviews", "review_build", "complete_build", "dry_insert", "agreement",
-          "evaluate", "to_json")
+          "to_json")
 __all__ = sorted(_EXPORTS) + list(_CALLS)
 
 if TYPE_CHECKING:                                     # static view of the lazy names
     from tri.core.catalog import Catalog
     from tri.core.types import Build, Review
     from tri.engine.facade import Tri
-    from tri.game.defs import Patch
     from tri.reviews.defs import Locator
 
 
@@ -174,12 +170,3 @@ def dry_insert(tri: "Tri", review: "Review", probes: Sequence["Build"] = ()) -> 
 def agreement(tri: "Tri") -> Dict[str, Any]:
     a, rows = tri.review_agreement(detail=True)
     return dict(review_agreement=float(a), rows=to_json(rows))
-
-
-def evaluate(tri: "Tri", workers: int = 2, B: int = 1000) -> Dict[str, Any]:
-    """Leave-one-build-out operation F1 and review agreement on tri's own
-    reviews, each {value, se} (tri.evaluation)."""
-    from tri import evaluation as E
-    rows = E.lobo(tri, workers=workers)
-    ag = E.agreement(tri)
-    return dict(lobo=E.bootstrap(rows, B=B), agreement=E.bootstrap(ag, E.agreement_metrics, B=B), units=len(rows))

@@ -146,7 +146,7 @@ def sheet(r: Review) -> Tuple[Dict[str, Mark], List[dict]]:
     and its notes. The newest line for an item wins (Review.operations order)."""
     m: Dict[str, Mark] = {i: Mark(KEEP) for i in r.original.items()}
     for o in r.operations:
-        m[o.item_id] = Mark(o.action.value, o.strength.value if o.strength else None,
+        m[o.item_id] = Mark(KEEP if o.action == Action.ENDORSE else o.action.value, o.strength.value if o.strength else None,
                             o.reason.value if o.reason else None, tuple(sorted(o.related or ())))
     return m, [dict(n) for n in r.notes or []]
 

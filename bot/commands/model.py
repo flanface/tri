@@ -1,4 +1,4 @@
-"""/model: the loaded run (info, item, memory, reload, sync, replay)."""
+"""/model: the loaded run (info, item, memory, reload, sync)."""
 from __future__ import annotations
 
 import asyncio
@@ -10,9 +10,9 @@ from typing import TYPE_CHECKING, Optional
 import discord
 from discord import app_commands
 
-from ..embeds import clip, item_text, SEP, sync_text
+from ..embeds import clip, item_text, sync_text
 from ..interact import say
-from ..links import canonical_link, parse_build_link
+from ..links import parse_build_link
 
 if TYPE_CHECKING:                                   # pragma: no cover
     from ..discord_bot import TriBot
@@ -23,9 +23,7 @@ log = logging.getLogger("tri.bot")
 def register(bot: TriBot, c: SimpleNamespace) -> None:
     tree = bot.tree
     admin = c.admin
-    insight = c.insight
     item_name_ac = c.item_name_ac
-    insight_fail = c.insight_fail
     reviewer = c.reviewer
 
     model = app_commands.Group(name="model", description="The tri model run", guild_only=True)
@@ -148,27 +146,5 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
         await say(inter, clip(sync_text(rep, dry_run=not apply), 1990), ephemeral=not apply)
         if apply and rep.get("applied"):
             await bot.announce_sync(rep)
-
-    @model.command(name="replay", description="Review stream replay (admin)")
-    async def model_replay(inter: discord.Interaction):
-        if not await admin(inter):
-            return
-        await inter.response.defer(ephemeral=True, thinking=True)
-        try:
-            r = await insight("replay")
-        except Exception as e:
-            return await insight_fail(inter, e, "replay")
-        d = r["data"]
-        f = d.get("final") or {}
-        bits = [f"{d['reviews']} reviews"]
-        if f.get("accuracy") is not None:
-            bits.append(f"accuracy {100 * f['accuracy']:.0f}% (field {100 * (f.get('field') or 0):.0f}%)")
-        lr = d.get("lowrank") or {}
-        if lr.get("p") is not None and lr["p"] < 0.05 and lr.get("direction"):
-            bits.append("shared residual: " + ", ".join(x["item"] for x in lr["direction"][:3]))
-        msg = SEP.join(bits)
-        if d.get("queue"):
-            msg += "\nreview next: " + ", ".join(f"<{canonical_link(str(q['build']))}>" for q in d["queue"][:5])
-        await say(inter, clip(msg, 1990))
 
     tree.add_command(model)

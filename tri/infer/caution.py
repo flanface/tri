@@ -1,31 +1,4 @@
-"""Caution: hold back a mark when the evidence for it is thin,
-or ask the person asking a few questions first.
-
-Only worth-sourced changes can be held. Rule changes are certified and review
-changes bind; neither is held. A worth change on item t with local rate q and
-support n is held when
-
-    z = |q - 1/2| / sqrt(q (1 - q) / (n + n0)) < z_min
-
-i.e. the local rate is not clearly away from a coin flip. Questions are of two
-kinds: "what archetype is your build?" (when the reading is unlocated, unsure or
-two alternatives are close), "is X central to your concept?" (for held
-removals, and luxury picks a completion keeps on thin evidence), "do you want
-X?" (for held adds) and "what weapon class is this build?" (when the
-build commits to no weapon class and the focus guessed one). Only necessary
-questions are asked, at most max_questions (6) per call, least sure first;
-answering may make new ones necessary (asked in the next round). where the
-local support is thin (an archetype with few builds or reviews), the population
-rate stands in when it clearly agrees, and kept luxury picks are asked about only
-when their worth is low, so thin archetypes do not turn into questionnaires.
-
-Answers come from non-experts. They act locally, on the one call they were
-given for: an archetype answer forces that archetype; "yes, central" locks the
-item and treats it as central for that call; "no" only releases a hold (it never
-overrides a rule); "not sure" does nothing; "want X: yes" takes a held add, "no" never adds X
-on that call; a weapon class answer sets the class focus for that call. Across users, only a large consensus
-moves the model (AnswerBook), and then only by a small worth note.
-"""
+"""Hold thin worth decisions; ask only about context that affects a choice."""
 from __future__ import annotations
 
 from dataclasses import asdict, dataclass, field
@@ -46,13 +19,13 @@ class CautionConfig:
     pool_thin: float = 4.0          # local support below this is thin enough to borrow
     pool_support_cap: float = 30.0  # the borrowed support counts at most this much
     pool_z: float = 1.0             # the population rate must clear this z (same side) to stand in
-    central_max_worth: float = 0.5  # complete: ask "central?" only about kept luxury picks below this worth
+    central_max_worth: float = 0.5  # retained for compatibility with saved configuration
     drafts: bool = False            # Tri.as_review holds marks by default
     consensus_min_users: int = 5    # distinct users before answers move the model
     consensus_share: float = 0.8    # ... agreeing at least this share
     consensus_weight: float = 0.25  # scale of a consensus worth note (a review note has 1)
     consensus_jaccard: float = 0.9  # archetype consensus: builds this alike count as the same
-    max_want: int = 2               # "do you want X?" for at most this many held adds (least sure first)
+    max_want: int = 2               # zero disables the single sidegrade question
     ask_weapon: bool = True         # ask the weapon class when the focus had to guess it
 
 
@@ -65,6 +38,7 @@ class Question:
     item: Optional[str] = None
     why: str = ""
     score: float = 0.0
+    alternative: Optional[str] = None    # other member of a concrete sidegrade choice
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -122,7 +96,7 @@ def z_score(q: float, n: float, n0: float) -> float:
 
 
 def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
-           archetype: Optional[str] = None) -> Caution:
+           archetype: Optional[str] = None, *, compare=None, ask: bool = True) -> Caution:
     """Which worth changes of alts[0] to hold, and which questions to ask.
     alts: Tri.review alternatives (mode "review") or [Tri.complete result] ("complete")."""
     cc = tri.cfg.caution
@@ -130,7 +104,7 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
     if not cc.enabled or not alts:
         return Caution(True, [], [])
     top = alts[0]
-    eng = tri.engine()
+    eng, _, _ = tri._answered(build, archetype, (), ans)
     sits = eng.situations(build, max(len(alts), 1), force=tri.force(ans.archetype or archetype))
     s = next((x for x in sits if x.mode == top.mode), sits[0])
     ix = tri.catalog.index
@@ -169,8 +143,12 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
             held.append(dict(item=c.item, action=c.action, z=round(z, 2), worth=round(q, 3), support=round(n, 1),
                              why="insufficient information"))
     qs: List[Question] = []
-    # archetype
-    if not ans.archetype and not archetype:
+    info = dict(mode=mode, region=top.mode, name=top.name)
+    if not ask or cc.max_questions == 0:
+        return Caution(not held, held, qs, info)
+    # Do not ask for a label if it has no bearing on this answer.
+    distinct = [a for a in alts[1:] if a.mode != top.mode and set(a.items()) != set(top.items())]
+    if (distinct or compare) and not ans.archetype and not archetype:
         opts, why, score = [], "", 0.0
         ls = tri.locset
         rd = None
@@ -182,18 +160,25 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
             elif rd.confidence < lo:
                 why, score = f"the archetype reading is unsure ({rd.confidence:.2f})", 1.0 - rd.confidence
             opts = [n for n, _ in sorted(rd.posterior.items(), key=lambda kv: -kv[1])][:4]
-        if len(alts) >= 2 and mode == "review":
-            gap = float(alts[0].plausibility) - float(alts[1].plausibility)
+        if distinct and mode == "review":
+            gap = float(top.plausibility) - float(distinct[0].plausibility)
             if gap < cc.archetype_gap and not why:
                 why, score = f"two archetypes fit about equally (gap {gap:.2f})", 1.0 - gap
-        if why:
+        if why and compare:
+            # Only show a concept prompt if at least two readings lead to
+            # different feasible completions under the same capacity.
+            opts = opts[:2]
+            if len(opts) < 2 or set(compare(opts[0]).items()) == set(compare(opts[1]).items()):
+                why = ""
+        if why and not compare:
+            opts = []
             for a in alts:
                 nm = (a.name or "").split(" (")[0]
                 if nm and nm not in opts:
                     opts.append(nm)
-            if opts:
-                qs.append(Question("archetype", "archetype", "What archetype is your build?", opts[:5], None, why,
-                                   score + 1.0))
+        if why and len(opts) > 1:
+            qs.append(Question("archetype", "archetype", "What is the build's main concept?", opts[:5], None, why,
+                               score + 1.0))
     # central
     sel = set(build.items())
     cand: Dict[str, tuple] = {}
@@ -203,29 +188,35 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
             continue
         if c.item in hz:
             cand[c.item] = (1.0 / (1.0 + hz[c.item]["z"]), "the removal rests on thin evidence")
-    if mode == "complete":                              # only where the evidence is thin (necessary)
-        for it in sel:
-            if it in ans.central or it not in ix or top.passes.get(it) != "luxury":
-                continue
-            z, q, n = z_of(it)
-            if z < cc.z_min and q < cc.central_max_worth and not pooled(it, q, n):
-                cand[it] = (1.0 / (1.0 + z), "kept as a luxury pick on thin evidence; it may be the point of your build")
-    for it, (sc, why) in sorted(cand.items(), key=lambda kv: -kv[1][0]):
+    for it, (sc, why) in sorted(cand.items(), key=lambda kv: -kv[1][0])[:1]:
         qs.append(Question(f"central:{it}", "central", f"Is {it} central to your concept?",
                            ["yes", "no", "not sure"], it, why, sc))
-    # want: the held adds, least sure first
-    wq = sorted((h for h in held if h["action"] == "add" and h["item"] not in ans.want), key=lambda h: h["z"])
-    for h in wq[:max(int(cc.max_want), 0)]:
-        qs.append(Question(f"want:{h['item']}", "want", f"Do you want {h['item']}?", ["yes", "no"], h["item"],
-                           "about to be added on thin evidence", 1.0 / (1.0 + h["z"])))
+    # A weak add is not a question by itself. Ask only for a near-tied,
+    # feasible one-for-one alternative to a discretionary new pick.
+    added = {c.item for c in top.changes if c.source == "worth" and c.action == "add"}
+    for offer in top.sidegrades if cc.max_want else ():
+        drop, take = offer["remove"], offer["add"]
+        if len(drop) != 1 or len(take) != 1:
+            continue
+        a, b = drop[0], take[0]
+        if a not in added or a in sel or b in sel or {a, b} & ans.want.keys():
+            continue
+        if eng._kind(a) != eng._kind(b) or eng._pass_here(b, s, set(top.items()) - {a}) != top.passes.get(a):
+            continue
+        if a not in ix or b not in ix or abs(float(s.q[ix[a]]) - float(s.q[ix[b]])) > 0.05:
+            continue
+        qs.append(Question(f"want:{a}", "want", f"Prefer {a} to {b}?", ["yes", "no"], a,
+                           "the sidegrades have similar local worth", 1.0, b))
+        break
     # weapon: the build records no weapon, so the weapon rules (Speed Demon,
     # Turtle Shell, Flaming Flourish) cannot be read; a weapon name or a class answers
     foc = getattr(s, "focus", None) or {}
     from tri.game.weapon_rules import ITEMS, needs_weapon
-    if cc.ask_weapon and not ans.weapon and needs_weapon(build) and any(i in ix for i in ITEMS):
+    affected = sel | set(top.items()) | {c.item for c in top.changes}
+    if cc.ask_weapon and not ans.weapon and needs_weapon(build) and affected.intersection(ITEMS):
         opts = list(dict.fromkeys(c.lower() for c in list(foc.get("classes") or []) + list(foc.get("share") or {})
                                   + list(foc.get("candidates") or [])))[:4]
-        why = "no weapon recorded; Speed Demon and Turtle Shell depend on it"
+        why = "no weapon recorded; " + ", ".join(sorted(affected.intersection(ITEMS))) + " depends on it"
         if foc.get("source") in ("prior", "worth"):
             why += f"; the class was guessed ({', '.join(foc.get('classes') or [])})"
         qs.append(Question("weapon", "weapon", "What weapon does this build use?", opts, None, why, 1.5))
@@ -233,7 +224,7 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
     qs.sort(key=lambda q: (rank.get(q.kind, 2), -float(q.score)))   # then the least sure first
     if cc.max_questions is not None:
         qs = qs[:max(int(cc.max_questions), 0)]
-    return Caution(not held and not qs, held, qs, dict(mode=mode, region=top.mode, name=top.name))
+    return Caution(not held and not qs, held, qs, info)
 
 
 class AnswerBook:

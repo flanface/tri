@@ -73,6 +73,7 @@ PURGE_MARKS = {
     "add": "every add",
     "remove": "every removal",
     "iffy": "iffy marks",
+    "endorse": "explicit endorsements",
     "indicator": "archetype indicator notes (# A: x)",
     "core": "core and avoid notes (# core: x)",
     "endorsement": "keeping it unmarked (endorsement by silence)",
@@ -166,7 +167,7 @@ def purge_plan(rows: Sequence[dict], item: str, mark: str, archetype: str = None
             act, rsn = o.get("action"), o.get("reason")
             sm = act == "remove" and rsn == "scenario_mismatch"
             hit = (every and not anyitem) or (mark == "generally_good" and act == "add" and rsn == "generally_good") \
-                or (mark == act and act in ("add", "remove", "iffy")) \
+                or (mark == act and act in ("add", "remove", "iffy", "endorse")) \
                 or (mark == "sm" and sm) or (mark == "strong_sm" and sm and o.get("strength") == "strong")
             if hit:
                 gone.append(f"{act} {o.get('item_id')}" + (f" ({rsn})" if rsn else ""))

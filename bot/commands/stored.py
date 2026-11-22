@@ -57,8 +57,8 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
                 lines.append(f"#{row['id']}  (not written by the bot)")
                 continue
             ops = b.get("operations", [])
-            n = {a: sum(o["action"] == a for o in ops) for a in ("add", "remove", "iffy")}
-            tally = "endorsed" if not ops else f"[+]{n['add']} [-]{n['remove']} [=]{n['iffy']}"
+            n = {a: sum(o["action"] == a for o in ops) for a in ("add", "remove", "iffy", "endorse")}
+            tally = " ".join(f"[{sign}]{n[a]}" for a, sign in zip(n, "+-=!") if n[a]) or "endorsed"
             lines.append(f"#{row['id']}  {tally:<16}  {b.get('build_name') or ''}"[:90])
         await say(inter, ("```\n" + "\n".join(lines) + "\n```\n`/reviews show id` for one") if lines
                   else "No reviews stored yet.")

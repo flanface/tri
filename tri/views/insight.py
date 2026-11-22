@@ -1,13 +1,12 @@
-"""Graphics of the categorization, the facts and the stream.
+"""Archetype data and its renderers.
 Same themes and conventions as tri.views.plots: draw inside
 `with render.theme(name):`; every function returns a matplotlib figure.
 
   plot_atlas       B1  archetype atlas: planes with every build (used by /locator suggest)
-  plot_card        B3  one archetype: core, contested, holes, stat envelope, neighbours
+  plot_card        B3  one archetype: core, contested, stat envelope, neighbours
   plot_placement   B4  one build: inset atlas, nearest locators and reviews, pi bar
   plot_item        B5  worth landscape of one item, review +/- markers, g_t arrow
   plot_stats       B6  worth of an item against a stat, per archetype
-  plot_replay      D   prequential curve, claim variogram, coverage
 """
 from __future__ import annotations
 
@@ -229,10 +228,10 @@ def plot_atlas(av: dict, at: Atlas, panels: Sequence[tuple] = ((0, 1), (2, 3)), 
 # ------------------------------------------------------------------ tree
 
 # ------------------------------------------------------------------ card
-def archetype_card(tri, at: Atlas, a: int, traps: Sequence[dict] = (), core_min: float = 0.8,
+def archetype_card(tri, at: Atlas, a: int, core_min: float = 0.8,
                    contested: tuple = (0.15, 0.85), top: int = 14) -> dict:
     """B3 data of archetype a: core items by pass, contested items with their
-    sidegrades, traps, stat envelope (pre-shrine and final, 10th to 90th
+    sidegrades, stat envelope (pre-shrine and final, 10th to 90th
     percentile) and the two nearest archetypes with their separating items."""
     m = at.members(a)
     ids = tri.catalog.ids
@@ -273,7 +272,7 @@ def archetype_card(tri, at: Atlas, a: int, traps: Sequence[dict] = (), core_min:
         neigh.append(dict(name=at.names[b], distance=float(dc[b]),
                           items=separating(tri, at.centres[a], at.centres[b], 3)))
     return dict(name=at.names[a], builds=int(m.sum()), share=float(at.share[a]), core=by_pass,
-                contested=cont[:top], sidegrades=sides, traps=list(traps), envelope=env, neighbours=neigh,
+                contested=cont[:top], sidegrades=sides, envelope=env, neighbours=neigh,
                 readings={k: int(((at.top == a) & (at.kind == k)).sum()) for k in ("pure", "leaning", "hybrid")})
 
 
@@ -342,7 +341,7 @@ def plot_card(card: dict, title: Optional[str] = None):
     ax.tick_params(axis="y", labelsize=7)
     if env:
         ax.legend(fontsize=7, ncol=2, loc="lower right", bbox_to_anchor=(1, 1.0), frameon=False, borderaxespad=0.2)
-    # neighbours + traps
+    # neighbours
     ax = fig.add_subplot(g[1, 1]); ax.axis("off")
     yv = 0.97
     ax.text(0, yv, "neighbours", fontsize=9, weight="bold", color=T["fg"], transform=ax.transAxes, va="top")
@@ -358,14 +357,6 @@ def plot_card(card: dict, title: Optional[str] = None):
                     transform=ax.transAxes, va="top")
             yv -= 0.065
         yv -= 0.03
-    if card["traps"]:
-        ax.text(0, yv, "holes", fontsize=9, weight="bold", color=T["fg"], transform=ax.transAxes, va="top")
-        yv -= 0.09
-        for t in card["traps"][:3]:
-            ax.text(0.04, yv, f"✕ {R._short(t['item'], 28)}  taken {100 * t['corpus']:.0f}% · removed "
-                              f"{t['removed']}/{t['reviewed']}", fontsize=7.4, color=T["fg"],
-                    transform=ax.transAxes, va="top")
-            yv -= 0.065
     if card.get("consensus"):
         yv -= 0.02
         ax.text(0, yv, "reviewer consensus", fontsize=9, weight="bold", color=T["fg"], transform=ax.transAxes, va="top")
@@ -559,11 +550,22 @@ def plot_item(il: dict, av: dict, at: Atlas, title: Optional[str] = None):
 
 
 # ------------------------------------------------------------------ stat response per archetype
+def single_requirement(item) -> Optional[tuple[str, int]]:
+    """(stat, value) when the item has one stat requirement and nothing else."""
+    if item.requires and len(item.requires) == 1 and not item.requires_any and not item.clauses:
+        (s, v), = item.requires.items()
+        return s, int(v)
+    if not item.requires and len(item.clauses or []) == 1 and len(item.clauses[0]) == 1:
+        lit = item.clauses[0][0]
+        if isinstance(lit, dict) and len(lit.get("stats", [])) == 1:
+            return lit["stats"][0], int(lit.get("value", 0))
+    return None
+
+
 def stat_curves(tri, at: Atlas, item: str, stat: Optional[str] = None, rows: int = 30,
                 values: Sequence[int] = tuple(range(0, 101, 5))) -> dict:
     """B6: mean worth of the item as one stat (pre-shrine, highest and final) is
     set to each value, over up to `rows` builds of each archetype."""
-    from tri.analysis.facts import single_requirement
     t = tri.catalog.index[item]
     stats = list(at.bm.catalog.stats)
     req = single_requirement(tri.catalog.items[item])
@@ -635,88 +637,4 @@ def plot_stats(sc: dict, title: Optional[str] = None, n_archetypes: Optional[int
                 color=_T()["muted"], fontsize=9)
     _title(fig, title or f"{sc['item']} against {sc['stat']} · per archetype")
     fig.tight_layout(rect=(0, 0, 1, 0.94))
-    return fig
-
-
-# ------------------------------------------------------------------ meta over time
-
-
-# ------------------------------------------------------------------ replay
-def plot_replay(pq: dict, vg: dict, cov: dict, lr: dict, title: Optional[str] = None):
-    """D: prequential curve (memory vs field), claim variogram (same vs other
-    archetype, reach line), coverage of the pool by reviews (radius eps)."""
-    plt = R._plt()
-    fig, axs = plt.subplots(1, 3, figsize=(14, 4.2))
-    T = _T()
-    ax = axs[0]
-    if pq.get("reviews"):
-        k = np.arange(1, pq["reviews"] + 1)
-        ax.plot(k, pq["accuracy"], color=R._pass_colour("central"), lw=1.8, label="memory + field")
-        ax.plot(k, pq["field"], color=R._pass_colour("foundational"), lw=1.4, label="field only")
-        ax.plot(k, pq["rolling"], color=R._pass_colour("review"), lw=0.9, alpha=0.8, label="rolling")
-        ax.legend(fontsize=7, loc="lower right")
-    ax.set_ylim(0, 1); ax.set_xlabel("reviews (time order)", fontsize=8); ax.set_ylabel("claims predicted", fontsize=8)
-    ax.set_title("prequential replay", fontsize=9, loc="left"); ax.tick_params(labelsize=7)
-    ax = axs[1]
-    if vg.get("pairs"):
-        e = np.asarray(vg["edges"]); c = (e[:-1] + e[1:]) / 2
-        ax.plot(c, vg["agree"], "o-", color=T["fg"], ms=3, lw=1.2, label="all")
-        ax.plot(c, vg["same"], "o-", color=R._pass_colour("central"), ms=3, lw=1.2, label="same archetype")
-        ax.plot(c, vg["cross"], "o-", color=R._pass_colour("foundational"), ms=3, lw=1.2, label="other archetype")
-        ax.axvline(vg["reach"], color=R._pass_colour("review"), ls="--", lw=1)
-        ax.legend(fontsize=7, loc="lower left")
-    lo = np.nanmin([np.nanmin(np.asarray(vg[k], float)) for k in ("agree", "same", "cross")]) if vg.get("pairs") else 0
-    ax.set_ylim(min(0.5, float(np.nan_to_num(lo, nan=0.5)) - 0.05), 1.02)
-    ax.set_xlabel("concept distance", fontsize=8); ax.set_ylabel("claim agreement", fontsize=8)
-    ax.set_title("claim variogram", fontsize=9, loc="left"); ax.tick_params(labelsize=7)
-    ax = axs[2]
-    d = np.asarray(cov.get("distances", []), float)
-    d = d[np.isfinite(d)]
-    if len(d):
-        ax.hist(d, bins=30, color=R._pass_colour("luxury"), alpha=0.9)
-        ax.axvline(cov["radius"], color=R._pass_colour("central"), lw=1.4)
-        ax.text(cov["radius"], 1.0, f" ε {cov['radius']:.2f}", transform=ax.get_xaxis_transform(), fontsize=7.5,
-                color=R._pass_colour("central"), ha="right", va="bottom")
-    ax.set_xlabel("distance to the nearest review", fontsize=8); ax.set_ylabel("builds", fontsize=8)
-    ax.set_title("coverage", fontsize=9, loc="left"); ax.tick_params(labelsize=7)
-    fin = pq.get("final") or {}
-    lt = f" · low-rank p {lr['p']:.2f}" if lr.get("p") is not None else ""
-    acc = f"{fin.get('accuracy', 0):.2f} vs field {fin.get('field', 0):.2f}" if fin.get("accuracy") is not None else "-"
-    _title(fig, title or f"Review stream · replay {acc}{lt}")
-    fig.tight_layout(rect=(0, 0, 1, 0.93))
-    return fig
-
-
-# ------------------------------------------------------------------ lookup
-def plot_lookup(lk: dict, n_archetypes: Optional[int] = None, names: Sequence[str] = (), title: Optional[str] = None):
-    """One item's worth per archetype (bars, sorted), its pick rate as a tick on
-    each bar, hole / gem archetypes marked."""
-    plt = R._plt()
-    rows = lk.get("worth") or []
-    hgt = max(1.6, 0.34 * len(rows) + 0.9)
-    fig, ax = plt.subplots(figsize=(7.6, hgt))
-    T = _T()
-    if not rows:
-        ax.axis("off")
-        ax.text(0.5, 0.5, "no archetype has builds that can take it", ha="center", va="center", color=T["muted"],
-                fontsize=9, transform=ax.transAxes)
-    else:
-        cols = _colours(n_archetypes or len(rows))
-        idx = {n: i for i, n in enumerate(names)} if names else {r["archetype"]: i for i, r in enumerate(rows)}
-        y = np.arange(len(rows))[::-1]
-        ax.barh(y, [r["worth"] for r in rows], color=[cols[idx.get(r["archetype"], 0) % len(cols)] for r in rows],
-                height=0.62, alpha=0.9)
-        ax.scatter([r["pick"] for r in rows], y, marker="|", s=160, color=T["fg"], zorder=4, linewidths=1.4)
-        for yi, r in zip(y, rows):
-            tag = " hole" if r["archetype"] in lk.get("holes", []) else " gem" if r["archetype"] in lk.get("gems", []) else ""
-            if tag:
-                ax.text(max(r["worth"], r["pick"]) + 0.02, yi, tag, va="center", fontsize=7, color=T["star"])
-        ax.set_yticks(y); ax.set_yticklabels([R._short(r["archetype"], 26) for r in rows], fontsize=7.5)
-        ax.axvline(0.5, color=T["muted"], ls=":", lw=0.8)
-        ax.set_xlim(0, 1.08); ax.set_ylim(-0.6, len(rows) - 0.4)
-        ax.set_xlabel("worth  (| pick rate)", fontsize=8); ax.tick_params(axis="x", labelsize=7)
-        for sp in ("top", "right"):
-            ax.spines[sp].set_visible(False)
-    _title(fig, title or f"{lk['item']} · worth per archetype")
-    fig.tight_layout(rect=(0, 0, 1, 1 - 0.32 / hgt))
     return fig

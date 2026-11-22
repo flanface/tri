@@ -16,6 +16,6 @@ jobs:
         with:
           python-version-file: .python-version
       - name: install
-        run: pip install ".[render]" ./bot pytest
+        run: pip install . ./bot pytest
       - name: tests
         run: python -m pytest -q tests

@@ -1,37 +1,13 @@
-"""Categorization, facts and stream views for the bot.
-
-One entry point, ModelService.insight(kind, **kw) -> dict(text, data). The bot
-draws nothing: the graphs are on the GitHub Pages site (bot.site).
-
-  atlas                 archetype names, shares and located share
-  card      archetype   archetype card (+ its top facts)
-  facts     archetype   certified facts (and the fact book: new / retired)
-  rules     item        model rules in symbols
-  lookup    item        /talent and /mantra
-  suggest               candidate archetypes among unplaced builds
-  quality               categorization quality
-  replay                prequential replay, variogram, coverage, low-rank test
-  categorize build      labels of one build
-  digest    since       facts certified / retired since a time
-
-The atlas (a corpus sample read as archetypes), its projection, the discovered
-candidates and the mined facts are cached per field, review count and locator
-set. Nothing is refitted.
-"""
+"""Text views of archetypes, authored rules and items."""
 from __future__ import annotations
 
 import os
 import threading
-import time
 from typing import List, Optional
-
 import numpy as np
 
-KINDS = ("atlas", "card", "facts", "rules", "suggest", "quality", "replay", "categorize", "digest", "lookup")
-#: graphics only, removed with the bot's plots in 4.0.2 (the graphs are on the Pages site)
-REMOVED = ("tree", "meta", "worth", "variants", "reviews", "metrics", "item", "stats", "place")
 ATLAS_SAMPLE = int(os.environ.get("TRI_ATLAS_SAMPLE", "3000"))
-LOCK = threading.Lock()                 # the atlas and fact caches; taken before svc.lock
+LOCK = threading.Lock()                 # atlas cache; taken before svc.lock
 
 
 def _key(svc) -> tuple:
@@ -44,7 +20,7 @@ def _key(svc) -> tuple:
 class _Cache:
     def __init__(self):
         self.key = None
-        self.atlas = self.view = self.cands = self.facts = self.tree = self.miner = None
+        self.atlas = self.view = self.cands = None
 
 
 def _cache(svc) -> _Cache:
@@ -71,26 +47,6 @@ def _atlas(svc):
     return c
 
 
-def _facts(svc):
-    from tri.api import facts as F
-    c = _atlas(svc)
-    if c.facts is None:
-        c.facts = F.mine_facts(svc.tri, c.atlas)
-        book = fact_book(svc)
-        c.book_update = book.update(c.facts)
-    return c
-
-
-def fact_book(svc):
-    from tri.api import FactBook
-    path = os.environ.get("TRI_FACTS_PATH") or os.path.join(os.path.dirname(os.path.abspath(svc.run)), "facts.json")
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-    except OSError:
-        path = None
-    return FactBook(path)
-
-
 def _arch_index(at, name: Optional[str]) -> int:
     i = at.index(name or "")
     if i is None:
@@ -104,19 +60,6 @@ def _item(svc, name: str) -> str:
     if it is None or it not in svc.tri.catalog.index:
         raise ValueError(f"unknown item {name!r}")
     return it
-
-
-def _diverse(facts):
-    """Ranked facts, each family's best first (round robin), so a short list
-    is not all one kind of fact."""
-    by = {}
-    for f in facts:
-        by.setdefault(f.family, []).append(f)
-    out, k = [], 0
-    while any(k < len(v) for v in by.values()):
-        out.extend(sorted((v[k] for v in by.values() if k < len(v)), key=lambda f: -f.score))
-        k += 1
-    return out
 
 
 def _tells(tri, name: str, k: int = 2) -> List[dict]:
@@ -142,32 +85,11 @@ def _tells(tri, name: str, k: int = 2) -> List[dict]:
     return out
 
 
-def _fact_rows(facts, archetype: Optional[str] = None, status: str = "certified", limit: int = 10):
-    out = []
-    for f in _diverse(facts):
-        if status and f.status != status:
-            continue
-        if archetype is not None and f.archetype != archetype and archetype not in f.sentence:
-            continue
-        out.append(dict(key=f.key, family=f.family, archetype=f.archetype, symbol=f.symbol, sentence=f.sentence,
-                        p=None if f.p is None else float(f.p), score=round(f.score, 3), graphic=f.graphic,
-                        items=list(f.items), status=f.status))
-        if len(out) >= limit:
-            break
-    return out
-
-
 def insight(svc, kind: str, archetype: Optional[str] = None, item: Optional[str] = None,
-            stat: Optional[str] = None, build=None, limit: int = 10, since: Optional[float] = None,
-            status: str = "certified") -> dict:
+            build=None, limit: int = 10) -> dict:
     """See the module docstring. Returns dict(text, data)."""
-    from tri.api import categorize as C, stream as S
-    from tri.api import active
+    from tri.api import categorize as C
     from tri.api import insight as V
-    if kind in REMOVED:
-        raise ValueError(f"the {kind} chart is gone: the graphs are on the GitHub Pages site")
-    if kind not in KINDS:
-        raise ValueError(f"kind is one of {', '.join(KINDS)}")
     tri = svc.tri
     data, text = {}, ""
     if kind == "categorize":
@@ -175,12 +97,6 @@ def insight(svc, kind: str, archetype: Optional[str] = None, item: Optional[str]
             cat = C.categorize(tri, build)
         cat.pop("u", None)
         return dict(text=cat["text"], data=cat)
-    if kind == "digest":
-        with svc.lock:
-            c = _facts(svc)
-        book = fact_book(svc)
-        d = book.digest(float(since if since is not None else time.time() - 7 * 86400))
-        return dict(text=f"{len(d['new'])} new · {len(d['retired'])} retired", data=d)
     if kind == "atlas":
         with LOCK, svc.lock:
             c = _atlas(svc)
@@ -190,43 +106,28 @@ def insight(svc, kind: str, archetype: Optional[str] = None, item: Optional[str]
                         readings={k: int((at.kind == k).sum()) for k in C.READINGS}, candidates=len(c.cands),
                         source=at.source)
         return dict(text=f"{len(at.names)} archetypes · {100 * data['located']:.0f}% located", data=data)
+    if kind in ("rules", "lookup"):
+        from tri.api import statements as ST
+        with svc.lock:
+            it = _item(svc, item) if item else None
+            if kind == "lookup":
+                return dict(text=it, data=ST.lookup(tri, it))
+            data = ST.model_rules(tri, it, limit=limit or 25)
+            return dict(text=f"{data['total']} rules", data=data)
+    if kind not in ("card", "suggest", "quality"):
+        raise ValueError(f"unknown insight: {kind}")
     with LOCK, svc.lock:
         c = _atlas(svc)
         at = c.atlas
         if kind == "card":
             a = _arch_index(at, archetype)
-            cf = _facts(svc)
             nm = at.names[a]
-            traps = [dict(item=f.items[0], **f.numbers) for f in cf.facts if f.family in ("hole", "trap") and f.archetype == nm]
-            card = V.archetype_card(tri, at, a, traps)
+            card = V.archetype_card(tri, at, a)
             data = dict(name=nm, builds=card["builds"], share=card["share"], readings=card["readings"],
-                        facts=_fact_rows(cf.facts, nm, limit=3),
                         neighbours=[dict(name=n["name"], distance=round(n["distance"], 3),
                                          items=[s["item"] for s in n["items"]]) for n in card["neighbours"]],
                         tells=_tells(tri, nm), consensus=card.get("consensus", []))
             text = nm
-        elif kind == "facts":
-            cf = _facts(svc)
-            nm = at.names[_arch_index(at, archetype)] if archetype else None
-            rows = _fact_rows(cf.facts, nm, status=status, limit=limit)
-            n_c = sum(f.status == "certified" for f in cf.facts)
-            data = dict(facts=rows, certified=n_c, candidates=len(cf.facts) - n_c,
-                        new=len(cf.book_update.get("new", [])), retired=len(cf.book_update.get("retired", [])))
-            text = f"{n_c} certified · {len(cf.facts) - n_c} candidates"
-        elif kind == "rules":                   # how the model answers
-            from tri.api import statements as ST
-            it = _item(svc, item) if item else None
-            data = ST.model_rules(tri, it, limit=limit if limit else 25)
-            text = f"{data['total']} rules" + (f" · {data['trivial']} trivial dropped" if data["trivial"] else "")
-        elif kind == "lookup":                  # /talent, /mantra
-            from tri.api import facts as F
-            from tri.api import statements as ST
-            it = _item(svc, item)
-            cf = _facts(svc)
-            if getattr(c, "miner", None) is None:
-                c.miner = F.FactMiner(tri, at)
-            data = ST.lookup(tri, it, at, c.miner, cf.facts)
-            text = it
         elif kind == "suggest":
             rows = []
             for cd in c.cands:
@@ -239,17 +140,6 @@ def insight(svc, kind: str, archetype: Optional[str] = None, item: Optional[str]
         elif kind == "quality":
             data = C.quality(tri, at)
             text = f"located {100 * data['located_share']:.0f}%"
-        elif kind == "replay":
-            pq, lr = S.prequential(tri), S.lowrank(tri, 100)
-            led = tri.ledger
-            Ur = np.array([led.vector(r) for r in led.by_id]) if led is not None and led.by_id else np.zeros((0, 1))
-            cov = active.coverage(at.U, Ur)
-            q = active.kcenter_queue(at.U, Ur, 5)
-            data = dict(final=pq.get("final"), reviews=pq.get("reviews", 0), memory_share=pq.get("memory_share"),
-                        lowrank=dict(p=lr.get("p"), direction=lr.get("direction")),
-                        coverage=dict(radius=cov["radius"], median=cov["median"], p90=cov["p90"]),
-                        queue=[dict(build=at.ids[x["row"]], distance=round(x["distance"], 3)) for x in q])
-            text = "replay"
     return dict(text=text, data=data)
 
 

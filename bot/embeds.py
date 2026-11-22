@@ -18,36 +18,11 @@ if TYPE_CHECKING:
     from .service import ModelService
 
 SEP = " · "                                  # separator in one-line answers
-#: One-line key to the symbols in facts and rules.
+#: One-line key to the symbols in rules.
 SYMBOLS = "⇒ then · ∧ and · ¬ not · ⊥ works against · P share taking · w worth · Δ change · p fluke chance"
-#: /rules and /facts each carry their own key (tri.statements).
-from tri.api import FACT_SYMBOLS, RULE_SYMBOLS  # noqa: E402
-
-
 # ---------------------------------------------------------------- formatting (pure, testable)
 def clip(s: str, n: int = 1024) -> str:
     return s if len(s) <= n else s[: n - 4] + "\n..."
-
-
-def fact_line(r: dict) -> str:
-    """A fact in symbols (tri.symbolic), as inline code so the symbols line up."""
-    return f"`{r.get('symbol') or r['sentence']}`"
-
-
-def facts_text(rows: Sequence[dict], start: int = 1) -> str:
-    """/facts: one numbered symbolic line per certified fact."""
-    return "\n".join(f"**{i}.** {fact_line(r)}" for i, r in enumerate(rows, start))
-
-
-def digest_text(d: dict) -> str:
-    """Weekly fact digest: new and retired facts ('' when nothing changed)."""
-    new, old = d.get("new") or [], d.get("retired") or []
-    if not new and not old:
-        return ""
-    lines = [SEP.join(["Facts", f"{len(new)} new", f"{len(old)} retired"])]
-    lines += [f"+ {fact_line(r)}" for r in new[:10]]
-    lines += [f"− {fact_line(r)}" for r in old[:5]]
-    return "\n".join(lines)
 
 
 def suggest_text(rows: Sequence[dict]) -> str:
@@ -610,16 +585,9 @@ def lookup_fields(d: dict) -> List[tuple]:
         wid = max(len(r["archetype"]) for r in w[:8])
         out.append(("worth", [f"{r['archetype']:<{wid}} {r['worth']:.2f}" for r in w[:8]] +
                     ([f"... {len(w) - 8} more"] if len(w) > 8 else [])))
-    hg = ([f"hole: {', '.join(d['holes'])}"] if d.get("holes") else []) + \
-         ([f"gem: {', '.join(d['gems'])}"] if d.get("gems") else [])
-    if hg:
-        out.append(("holes / gems", hg))
     rl = [f"{r['kind']}: {r['symbol']}" for r in (d.get("rules") or [])[:8]]
     if rl:
         out.append(("rules", rl))
-    fl = [f"{f['family']}: {f['symbol']}" for f in (d.get("facts") or [])[:4]]
-    if fl:
-        out.append(("facts", fl))
     return out
 
 
@@ -638,4 +606,3 @@ def matches_embed(query: str, kind: str, names: Sequence[str], limit: int = 40) 
     more = [f"... {len(names) - limit} more"] if len(names) > limit else []
     return discord.Embed(title=clip(f"{len(names)} {kind}s match '{query}'", 256),
                          description=_cb(list(names[:limit]) + more, 4000))
-

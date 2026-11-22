@@ -383,7 +383,7 @@ class _Fitting:
         revs = [r for r in self.ledger.reviews if self.ledger.weights[r.review_id].review > 0][-max_reviews:]
         if not revs:
             return {}
-        from tri.analysis.evaluate import _ops_f1
+        from tri.analysis.checks import _ops_f1
         scores = {}
         old = self.cfg.infer.swap_margin
         for m in self.cfg.swap_grid:

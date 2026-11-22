@@ -34,7 +34,7 @@ LOADING_MSG = "tri is still loading its model. Try again in a minute."
 EXPIRED_CODES = (50027, 10015, 10062)
 
 #: Commands that also work as a user-installed app (DMs, group DMs, servers without the bot).
-USER_APP_COMMANDS = ("analyze", "complete", "plot")
+USER_APP_COMMANDS = ("analyze", "complete")
 
 #: Where they may be installed and used.
 USER_APP_INSTALLS = dict(guilds=True, users=True)

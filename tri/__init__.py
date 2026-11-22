@@ -9,8 +9,7 @@ from __future__ import annotations
 import importlib
 
 _EXPORTS = {
-    "analysis.evaluate": ("completion_benchmark", "evaluate", "group_split", "mapping_benchmark",
-                          "review_benchmark", "rule_benchmark", "strictness_benchmark"),
+    "analysis.checks": ("completion_benchmark",),
     "core.catalog": ("Catalog",),
     "core.codec": ("validate_review",),
     "core.types": ("Action", "Build", "Category", "Item", "Kind", "Operation", "Reason", "Review", "Strength"),

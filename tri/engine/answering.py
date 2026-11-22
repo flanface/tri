@@ -202,36 +202,39 @@ class _Answering:
         return e, archetype, locked
 
     def caution(self, build: Build, result=None, answers=None, archetype: Optional[str] = None,
-                mode: str = "review"):
+                mode: str = "review", capacity: Optional[Tuple[int, int]] = None, ask: bool = True):
         """Caution on an answer: which worth marks to hold back and which
         questions to ask. result: review alternatives or a completion (computed if None)."""
         from tri.infer.caution import assess
         if result is None:
             result = self.review(build, archetype=archetype, answers=answers) if mode == "review" \
-                else self.complete(build, archetype=archetype, answers=answers)
+                else self.complete(build, capacity, archetype=archetype, answers=answers)
         alts = result if isinstance(result, list) else [result]
-        return assess(self, build, alts, answers, mode, archetype)
+        compare = (lambda name: self.complete(build, capacity, archetype=name, answers=answers)) if mode == "complete" else None
+        consensus = getattr(self, "_answer_book", None)
+        known = archetype or (consensus.archetype_for(build) if consensus is not None else None)
+        return assess(self, build, alts, answers, mode, known, compare=compare, ask=ask)
 
     def settle(self, build: Build, mode: str = "review", archetype: Optional[str] = None, answers=None,
                max_alternatives: int = 3, capacity: Optional[Tuple[int, int]] = None, rounds: int = 4,
-               result=None):
+               result=None, ask: bool = True):
         """(result, Caution) with held marks settled. A held
         change is not just hidden: a held removal keeps the pick (locked) and a
         held add is not taken (withheld), and the answer is solved again, so the
         slot goes to the next pick and the answer still fills the cap and the
         mantra slots. Thin changes of the re-solved answer are held in turn, up
         to `rounds` times; after that the answer stands as solved. Only the
-        first alternative is settled. Questions are those of every round."""
+        first alternative is settled. Internal fallback fills do not create questions."""
         from tri.infer.caution import Caution
         solve = (lambda keep, ban: self.review(build, max_alternatives, archetype=archetype, answers=answers,
                                                locked=tuple(keep), withheld=tuple(ban))) if mode == "review" else \
             (lambda keep, ban: self.complete(build, capacity, archetype=archetype, answers=answers,
                                              withheld=tuple(ban)))
         res = solve((), ()) if result is None else result
-        c = self.caution(build, res, answers, archetype, mode)
+        c = self.caution(build, res, answers, archetype, mode, capacity, ask)
         if not c.held:
             return res, c
-        held, qs, keys = [], list(c.questions), {q.key for q in c.questions}
+        held, qs = [], list(c.questions)
         keep, ban = set(), set()
         first = res
         for _ in range(max(int(rounds), 0)):
@@ -243,9 +246,7 @@ class _Answering:
             res = solve(keep, ban)
             if isinstance(first, list) and isinstance(res, list):
                 res = res[:1] + list(first[1:])          # the other archetypes stay as they were
-            c = self.caution(build, res, answers, archetype, mode)
-            qs += [q for q in c.questions if q.key not in keys]
-            keys |= {q.key for q in c.questions}
+            c = self.caution(build, res, answers, archetype, mode, ask=False)
         info = dict(c.info, settled=dict(kept=sorted(keep), withheld=sorted(ban)))
         return res, Caution(not held and not qs, held, qs, info)
 

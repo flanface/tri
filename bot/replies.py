@@ -87,6 +87,7 @@ REPLY_HELP = (
     "```\n"
     "- 3,5-7 [s|w] code [> 2]   remove (RW/WA need > item)\n"
     "= 4 9                      iffy\n"
+    "! 3 // reason              endorse without editing\n"
     "~ 3                        unmark\n"
     "+ Item, Item [s|w] [code]  add (default s NA)\n"
     "+ Item > Other|Weapon      add, synergy (SY); a weapon is noted as used\n"
@@ -207,9 +208,9 @@ def parse_line(n: int, raw: str) -> Optional[Line]:
         return None
     # + - = ~ (a sign glued to the item also works: "+Fast Blade")
     sign = text[0]
-    kind = {"+": "add", "-": "remove", "=": "iffy", "~": "unmark"}.get(sign)
+    kind = {"+": "add", "-": "remove", "=": "iffy", "~": "unmark", "!": "endorse"}.get(sign)
     if kind is None:
-        return Line(n, raw, "error", error="start the line with + (add), - (remove), = (iffy) or ~ (unmark), "
+        return Line(n, raw, "error", error="start with + (add), - (remove), = (iffy), ! (endorse) or ~ (unmark), "
                                            "or use draft / undo / clear / submit / skip")
     body = text[1:].strip()
     related: List[str] = []
@@ -218,7 +219,7 @@ def parse_line(n: int, raw: str) -> Optional[Line]:
         related = [x.strip() for x in re.split(r"[,;]", rel) if x.strip()]
     toks = body.split()
     strength = reason = None
-    if kind in ("add", "remove", "iffy"):
+    if kind in ("add", "remove", "iffy", "endorse"):
         for _ in range(2):                         # strength and code, either order, at the end
             if not toks:
                 break

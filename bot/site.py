@@ -26,7 +26,6 @@ import datetime as _dt
 import html
 import json
 import os
-import shutil
 from typing import List, Optional
 
 import numpy as np
@@ -98,6 +97,7 @@ def worth_scene(svc, relative: bool = False, sample: int = WORTH_SAMPLE):
 def _index(meta: dict) -> str:
     buttons = "".join(f'<button data-tab="{k}" title="{html.escape(d)}">{html.escape(t)}</button>' for k, t, d in TABS)
     frames = "".join(f'<iframe id="f-{k}" data-src="{k}.html" title="{html.escape(t)}"></iframe>' for k, t, _ in TABS)
+    links = " · ".join(f'<a href="{k}.html">{html.escape(t)}</a>' for k, t, _ in TABS)
     descs = json.dumps({k: d for k, _, d in TABS})
     foot = html.escape(" · ".join(f"{k}: {v}" for k, v in meta.items()))
     return f"""<!doctype html>
@@ -120,23 +120,26 @@ main{{flex:1;position:relative;min-height:0}}
 iframe{{position:absolute;inset:0;width:100%;height:100%;border:0;display:none}}
 iframe.on{{display:block}}
 footer{{color:var(--mut);font-size:12px;padding:4px 14px;border-top:1px solid var(--line)}}
+a{{color:var(--acc)}}
 </style></head><body>
 <header><h1>tri</h1><nav role="tablist">{buttons}</nav><div id="desc"></div></header>
 <main>{frames}</main>
-<footer>drag to turn · right or shift-drag to pan · wheel to zoom · type a name in a graph's command box · {foot}</footer>
+<footer><a id="direct" href="concept.html">Open graph directly</a> · {foot}</footer>
+<noscript><p>{links}</p></noscript>
 <script>
 const D={descs};
 const tabs=[...document.querySelectorAll('nav button')];
 function show(k){{
-  if(!D[k])k=tabs[0].dataset.tab;
+  if(!Object.hasOwn(D,k))k=tabs[0].dataset.tab;
   for(const b of tabs)b.setAttribute('aria-selected',b.dataset.tab===k);
   for(const f of document.querySelectorAll('iframe')){{
     const on=f.id==='f-'+k;
-    if(on&&!f.src)f.src=f.dataset.src;      // each graph loads the first time its tab opens
+    if(on&&!f.hasAttribute('src'))f.src=f.dataset.src;
     f.classList.toggle('on',on);
   }}
   document.getElementById('desc').textContent=D[k];
-  if(location.hash.slice(1)!==k)history.replaceState(null,'','#'+k);
+  document.getElementById('direct').href=k+'.html';
+  if(location.hash.slice(1)!==k)location.hash=k;
 }}
 for(const b of tabs)b.onclick=()=>show(b.dataset.tab);
 addEventListener('hashchange',()=>show(location.hash.slice(1)));
@@ -188,15 +191,54 @@ def newest_run(path: str) -> str:
     return os.path.abspath(max(runs, key=lambda r: (os.path.basename(r), os.path.getmtime(r))))
 
 
+async def read_tables(env: str) -> dict:
+    from .config import load_dotenv
+    from .db import SupabaseStore
+    load_dotenv(env)
+    e = os.environ
+    store = SupabaseStore(e["SUPABASE_URL"], e.get("SUPABASE_SERVICE_KEY") or e["SUPABASE_KEY"],
+                          reviews_table=e.get("REVIEWS_TABLE", "reviews"),
+                          locators_table=e.get("LOCATORS_TABLE", "locators"),
+                          values_table=e.get("VALUES_TABLE", "item_values"),
+                          rules_table=e.get("RULES_TABLE", "tri_rules"))
+    try:
+        return dict(reviews=await store.reviews(), locators=await store.locators(),
+                    item_values=await store.item_values(), tri_rules=await store.authored_rules(),
+                    tri_answers=await store.answers())
+    finally:
+        await store.close()
+
+
+def load_service(data: dict, run: str):
+    from .ingest import is_audit_row, review_from_row
+    from .service import ModelService
+    svc = ModelService(run)
+    reviews = []
+    skipped = 0
+    for row in data.get("reviews", []):
+        if not is_audit_row(row):
+            try:
+                reviews.append(review_from_row(row))
+            except (ValueError, KeyError, TypeError):
+                skipped += 1
+    if skipped:
+        print(f"Skipped {skipped} unreadable reviews")
+    svc.set_memory(reviews, data.get("locators") or [])
+    for key, setter in (("item_values", svc.set_values), ("tri_rules", svc.set_rules), ("tri_answers", svc.set_answers)):
+        if key in data:
+            setter(data[key])
+    return svc
+
+
 def _main(argv: Optional[list] = None) -> None:
-    from .evaluate import _snapshot, load_service
     ap = argparse.ArgumentParser(prog="python -m bot.site", description="tri's interactive graphs for GitHub Pages")
     sub = ap.add_subparsers(dest="cmd", required=True)
     b = sub.add_parser("build", help="write the site")
     b.add_argument("--run", default="runs", help="fitted run dir, or a runs folder (LATEST, else its newest run)")
     b.add_argument("--out", default="site")
-    b.add_argument("--snapshot", help="table snapshot (python -m bot.evaluate snapshot); default: read the tables")
-    b.add_argument("--no-tables", action="store_true", help="the run alone: no reviews or locators")
+    source = b.add_mutually_exclusive_group()
+    source.add_argument("--snapshot", help="JSON snapshot of review tables; default: read Supabase")
+    source.add_argument("--no-tables", action="store_true", help="the run alone: no reviews or locators")
     b.add_argument("--env", default=".env")
     a = ap.parse_args(argv)
     run = newest_run(a.run)
@@ -204,14 +246,11 @@ def _main(argv: Optional[list] = None) -> None:
     if a.no_tables:
         data = {"reviews": []}
     elif a.snapshot:
-        data = json.load(open(a.snapshot))
+        with open(a.snapshot, encoding="utf-8") as fh:
+            data = json.load(fh)
     else:
         import asyncio
-        import tempfile
-        tmp = os.path.join(tempfile.mkdtemp(), "snap.json")
-        asyncio.run(_snapshot(tmp, a.env))
-        data = json.load(open(tmp))
-        shutil.rmtree(os.path.dirname(tmp), ignore_errors=True)
+        data = asyncio.run(read_tables(a.env))
     svc = load_service(data, run)
     run_name = os.path.basename(run)
     for p in build(svc, a.out, run_name):

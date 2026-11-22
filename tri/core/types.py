@@ -51,6 +51,7 @@ class Action(str, enum.Enum):
     ADD = "add"
     REMOVE = "remove"
     IFFY = "iffy"
+    ENDORSE = "endorse"
 
 
 # audit verdict actions. Not operations any more: codec drops them on read.
@@ -260,7 +261,7 @@ class Review:
 
     # ---- derived views -------------------------------------------------
     def effective(self) -> List[Operation]:
-        """Operations as edits (add / remove / iffy)."""
+        """Explicit review marks, including endorsements."""
         return list(self.operations)
 
 
@@ -305,7 +306,7 @@ class Review:
         g: Dict[str, List[Operation]] = {}
         auto = "__auto__"
         for o in self.operations:
-            if o.action == Action.IFFY:
+            if o.action not in (Action.ADD, Action.REMOVE):
                 continue
             g.setdefault(o.group or auto, []).append(o)
         return g
