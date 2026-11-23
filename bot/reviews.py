@@ -321,8 +321,17 @@ class ReviewDesk:
         op["reason"] = r.value
         rel = []
         here = set(b.item_set()) | set(d.adds())
+        from tri.api import review_context, token_key
         for x in related:
             if not x:
+                continue
+            context = context_ref(x, b, svc.catalog)
+            if context is not None:
+                if r not in PRESENT_CONDITION:
+                    raise DraftError(f"{context} is context, not a talent or mantra.")
+                if token_key(context) not in review_context(b, svc.catalog):
+                    raise DraftError(f"{context} does not match the reviewed build.")
+                rel.append(context)
                 continue
             if str(x).startswith("weapon:"):            # the claim holds where this weapon is wielded
                 from tri.api import weapon_token
@@ -439,13 +448,15 @@ class ReviewDesk:
         r = Review(review_id=rid, original=d.build_obj(), operations=ops,
                    reviewer_id=f"discord:{d.user_id}", ruleset=getattr(catalog, "ruleset", None) or d.build.get("ruleset"),
                    timestamp=now, notes=[dict(n) for n in d.notes])
-        from tri.api import is_weapon_token, weapon_token
+        from tri.api import is_weapon_token, review_context, review_context_token, token_key, weapon_token
         here = r.original.item_set() | {a.item_id for a in r.added()}
+        ctx = review_context(r.original, catalog)
         for o in ops:
             if o.reason in (Reason.NEEDS, Reason.SIDEGRADE):
                 bad = [x for x in o.related if x not in catalog.items]
             else:
-                bad = [x for x in o.related if not (weapon_token(x) if is_weapon_token(x) else x in here)]
+                bad = [x for x in o.related if not (weapon_token(x) if is_weapon_token(x) else
+                       token_key(x) in ctx if review_context_token(x) else x in here)]
             if o.reason in RELATIONAL_REASONS and (not o.related or bad):
                 raise DraftError(f"{o.item_id}: related items must be in the build or your adds ({', '.join(bad)}).")
         try:
@@ -503,6 +514,20 @@ def parse_numbers(spec: str, total: int, what: str = "item") -> List[int]:
             if n not in out:
                 out.append(n)
     return out
+
+
+def context_ref(text, build, catalog) -> Optional[str]:
+    """Resolve an explicit component or the reviewed build's oath/origin."""
+    from tri.api import review_context_token
+    field = str(text).strip().casefold()
+    if field.rstrip(":") not in ("oath", "origin", "murmur"):
+        return review_context_token(text)
+    field = field.rstrip(":")
+    matches = {t for t in catalog.build_context(build)[0]
+               if t.startswith(field + ":") and review_context_token(t)}
+    if len(matches) != 1:
+        raise DraftError(f"No unambiguous {field} recorded for this build. Use {field}:Name.")
+    return next(iter(matches))
 
 
 def describe_op(o: dict, labels: Optional[Dict[str, str]] = None) -> str:

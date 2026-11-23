@@ -6,6 +6,7 @@ from typing import Dict, List, Optional, Sequence
 import numpy as np
 
 from tri.core.types import Build, off_archetype
+from tri.core.context import review_context_token, token_key
 from tri.reviews.defs import Locator
 from tri.reviews.locators import LocatorSet, archetype_key
 from tri.reviews.variants import family_key, join_archetype, read_variant, split_archetype, style_of
@@ -22,7 +23,7 @@ class _Archetypes:
         self._note_worth = []
         if self.space is None:
             return
-        out: Dict[frozenset, dict] = {}
+        out: Dict[tuple, dict] = {}
         anchors: Dict[tuple, dict] = {}
         worth: Dict[tuple, dict] = {}
         for r in sorted(self.reviews, key=lambda r: r.timestamp or 0.0):
@@ -41,15 +42,15 @@ class _Archetypes:
                 if kind == "archetype":
                     comps = [str(c) for c in n.get("items") or []]
                     idx = [self.catalog.index[c] for c in comps if c in self.catalog.index]
-                    toks = [c for c in comps if ":" in c and c not in self.catalog.index]
+                    toks = [token_key(c) for c in comps if c not in self.catalog.index and review_context_token(c)]
                     key = family_key(str(n.get("archetype", "")))
-                    anchors[(r.review_id, key)] = dict(key=key, u=u, sign=1, review_id=r.review_id)
                     if not comps or len(idx) + len(toks) < len(comps):
                         continue
-                    out[frozenset(comps)] = dict(key=key, items=idx, tokens=toks, names=comps, u=u,
+                    sig = (frozenset(idx), frozenset(toks))
+                    out[sig] = dict(key=key, items=idx, tokens=toks, names=comps, u=u,
                                                  review_id=r.review_id)
                     if idx:
-                        worth[("indicator", frozenset(idx))] = dict(kind="indicator", key=key, items=idx,
+                        worth[("indicator", sig)] = dict(kind="indicator", key=key, items=idx, tokens=toks,
                                                                    names=[c for c in comps if c in self.catalog.index],
                                                                    u=u, review_id=r.review_id,
                                                                    archetype=str(n.get("archetype", "")))
@@ -80,13 +81,11 @@ class _Archetypes:
     # ------------------------------------------------------------ locators
 
     def _locset(self) -> None:
-        bg = self.data.pick_rate()[0] if self.data is not None and len(self.data) else None
+        bg = self._eligible_rate() if self.locators else None
         self.locset = (LocatorSet(self.locators, self.space, self.cfg.locators, self.cfg.ledger.reach,
                                   vec=self._vec, background=bg)
                        if self.space is not None and self.locators else None)
         self._renote()                               # placements re-note their fine reading
-        if self.locset is not None and getattr(self, "reviews", None):
-            self._sync_indicators()
 
     def archetypes(self) -> List[str]:
         """Names a caller may force: locator archetypes, else the region names."""
@@ -175,7 +174,7 @@ class _Archetypes:
         if self.locset is None:
             return dict(archetype=None, located=False, locators=0)
         u = self.space.point(build, loo=False).u
-        out = self.locset.read(u, b=build).to_dict()
+        out = self.locset.read(u, b=build, force=self._stated_for(build)).to_dict()
         ind = self.locset.indicated(u, build)
         if ind:
             out["indicated"] = ind                     # reviewers' indicator notes that lift this reading
@@ -251,7 +250,8 @@ class _Archetypes:
         d = self.space.reading(pt.u).to_dict()
         if self.locset is not None:
             u = self.space.point(build, loo=False).u
-            d["archetype"] = self._add_variant(self.locset.read(u, b=build).to_dict(), u, build)
+            d["archetype"] = self._add_variant(self.locset.read(u, b=build, force=self._stated_for(build)).to_dict(),
+                                               u, build)
             ind = self.locset.indicated(u, build)
             if ind:
                 d["archetype"]["indicated"] = ind

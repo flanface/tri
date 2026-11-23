@@ -164,9 +164,8 @@ class ClassPrior:
                     if len(rows):
                         L[np.ix_(rows, cols)] = True
         if tab:
-            X = bm.X.tocsc()
-            for it, cs in tab.items():
-                t = catalog.index[it]
+            X = bm.X[:, [catalog.index[it] for it in tab]].tocsc()
+            for t, cs in enumerate(tab.values()):
                 rows = X.indices[X.indptr[t]:X.indptr[t + 1]]
                 if len(rows):
                     for c in cs:

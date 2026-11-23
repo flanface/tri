@@ -215,11 +215,11 @@ class _Fitting:
         hit = memo.get(key)
         if hit is None or hit[0] is not self.space or hit[1] is not self.catalog:
             bm = self.space._bm(b)
-            if len(memo) > 20000:
+            if len(memo) >= 4096:
                 memo.clear()
-            hit = memo[key] = (self.space, self.catalog, bm.X[0].toarray()[0].astype(np.float64),
-                               bm.masks[bm.gid[0]].astype(np.float64))
-        return hit[2].copy(), hit[3].copy()
+            hit = memo[key] = (self.space, self.catalog, bm.X[0].toarray()[0].astype(bool),
+                               bm.masks[bm.gid[0]].astype(bool))
+        return hit[2].astype(np.float64), hit[3].astype(np.float64)
 
     def _embed(self, b: Build) -> np.ndarray:
         return self._placed(b)[0].copy()
@@ -258,10 +258,23 @@ class _Fitting:
     def _note_stated(self) -> None:
         """Index the reviewed builds' stated families (by build identity)."""
         self._stated = {}
-        for r in self.reviews or []:
+        self._stated_builds = {}
+        for r in sorted(self.reviews or [], key=lambda r: r.timestamp or 0):
             fam, nots = self.stated_family(r)
             if fam or nots:
                 self._stated[id(r.original)] = (r.original, fam, nots)
+                k = self._stated_key(r.original)
+                if fam:
+                    self._stated_builds[k] = fam
+                elif self._stated_builds.get(k) in nots:
+                    self._stated_builds.pop(k)
+
+    @staticmethod
+    def _stated_key(b: Build):
+        return ("id", b.build_id) if b.build_id else ("build", _build_key(b))
+
+    def _stated_for(self, b: Build) -> Optional[str]:
+        return getattr(self, "_stated_builds", {}).get(self._stated_key(b))
 
     def stated_by_review(self) -> dict:
         """{review_id: family key} of reviews whose notes state their build's family."""
@@ -313,7 +326,7 @@ class _Fitting:
                 rids.append(r.review_id)
             if touched is not None:
                 touched.append(sorted({self.catalog.index[o.item_id] for o in r.operations
-                                       if o.action != Action.IFFY and o.item_id in self.catalog.index}))
+                                       if o.action in (Action.ADD, Action.REMOVE) and o.item_id in self.catalog.index}))
         if not bs:
             return None
         tokens = self.data.tokens if self.data is not None else None
@@ -335,15 +348,13 @@ class _Fitting:
             sel = np.sort(np.random.default_rng(self.cfg.seed).choice(len(data), n_ref, replace=False))
             data = data.subset(sel)
         from tri.model.worth import RowStack
-        Zd = RowStack(self._Zdata, sel)                # rows of the corpus coordinates, not a copy
+        from tri.core.context import review_context_token, token_key
         if rev is not None:
-            ref = data.append(rev)
             Uo = np.array([self._embed(b) for b in rev.originals])       # where unreviewed look-alikes sit
             Z = RowStack(self._Zdata, sel, Uo)
-            is_rev = np.r_[np.zeros(len(data), bool), np.ones(len(rev), bool)]
-            rows = np.repeat(np.arange(len(data), len(ref)), [len(t) for t in touched])
+            rows = np.repeat(np.arange(len(rev)), [len(t) for t in touched])
             cols = np.array([c for t in touched for c in t], dtype=np.int64)
-            tm = sp.csr_matrix((np.ones(len(cols)), (rows, cols)), shape=(len(ref), ref.N))
+            tm = sp.csr_matrix((np.ones(len(cols)), (rows, cols)), shape=(len(rev), data.N))
             lc = self.ledger.conditions()
             conds = {}
             for k, rid in enumerate(rids):
@@ -354,13 +365,14 @@ class _Fitting:
                     # a weapon condition cannot be read from picks: worth abstains
                     # on it (index N is never picked); the review memory applies it
                     nn = len(self.catalog)
-                    conds[len(data) + k] = {ix[i]: ((nn,) if any(y.startswith("weapon:") for y in rel) else
-                                                    tuple((-(ix[y[1:]] + 1) if y.startswith("!") else ix[y])
-                                                          for y in rel if y.lstrip("!") in ix))
+                    conds[len(data) + k] = {ix[i]: (
+                        (nn,) if any(y.startswith("weapon:") for y in rel) else tuple(
+                            -(ix[y[1:]] + 1) if y.startswith("!") else ix[y] for y in rel if y.lstrip("!") in ix),
+                        tuple(token_key(y) for y in rel if review_context_token(y)))
                                             for i, rel in d.items() if i in ix}
         else:
-            ref, Z, is_rev = data, Zd, None
-        self._worth = FieldWorth(ref, Z, self.cfg.worth, is_rev, touched=tm, conditions=conds,
+            Z = RowStack(self._Zdata, sel)
+        self._worth = FieldWorth(data, Z, self.cfg.worth, touched=tm, conditions=conds, review_rows=rev,
                                  barrier=self._chasm if self._barrier_on() else None,
                                  chasm_corpus=self.cfg.locators.chasm_corpus)
         ct = self.patches.change_times()

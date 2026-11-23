@@ -41,6 +41,26 @@ def token_key(t: str) -> str:
     return f"{f.strip().lower()}:{_loose(v)}"
 
 
+def review_context_token(text: str) -> Optional[str]:
+    """An explicit review component, e.g. 'Origin: Voidwalker'."""
+    f, sep, v = str(text).partition(":")
+    f, v = f.strip().casefold(), v.strip()
+    if sep and f in SINGLE_VALUED and v.casefold() != "none" and token_key(f"{f}:{v}") != f"{f}:":
+        return f"{f}:{v}"
+    return None
+
+
+def review_context(b: Build, catalog=None) -> Set[str]:
+    """Comparable oath, origin and murmur facts, including known pick locks."""
+    tokens, _ = catalog.build_context(b) if catalog is not None else build_context(b)
+    fields: Dict[str, Set[str]] = {}
+    for token in tokens:
+        if review_context_token(token):
+            key = token_key(token)
+            fields.setdefault(_field(key), set()).add(key)
+    return {next(iter(v)) for v in fields.values() if len(v) == 1}
+
+
 def describe_token(t: str) -> str:
     """Readable form of a context token: "Oath: X", "Murmur: X", "origin X"."""
     f, _, v = str(t).partition(":")

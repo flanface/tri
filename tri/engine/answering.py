@@ -24,6 +24,7 @@ class _Answering:
         e.manual = {i: c for i, c in self.manual.items() if i in self.catalog.index}
         e.locset = self.locset
         e.stated = self.stated_by_review()           # claims keep to their stated family
+        e.stated_for = self._stated_for              # own-build labels outrank an inferred reading
         e.unrated_items = {i for i in self.patches.release_times() if i in self.catalog.index}
         from tri.rules.registry import sidegrade_id
         gone = getattr(self, "sidegrades_dropped", set())
@@ -66,14 +67,17 @@ class _Answering:
             for p in set(it.prerequisites) | {y for g in it.prerequisites_any for y in g}:
                 if p in c.index:
                     deps.setdefault(p, []).append(c.index[x])
-        X = self.data.X.tocsc()
+        X = self.data.X
         w = np.asarray(self.data.w, dtype=float)
         out = {}
-        for p, ds in deps.items():
+        keys = [p for p in deps if c.index[p] < X.shape[1]]
+        hit = X[:, [c.index[p] for p in keys]].tocsc()
+        for k, p in enumerate(keys):
+            ds = deps[p]
             ds = [d for d in ds if d < X.shape[1]]
-            if c.index[p] >= X.shape[1] or not ds:
+            if not ds:
                 continue
-            rows = X[:, c.index[p]].nonzero()[0]
+            rows = hit[:, k].nonzero()[0]
             if len(rows) < 5:
                 continue
             has = np.asarray(X[rows][:, ds].sum(axis=1)).ravel() > 0

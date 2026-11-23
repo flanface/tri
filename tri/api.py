@@ -6,15 +6,12 @@ rules and patches. It never reads environment variables, never opens a
 network connection and never talks to Supabase, Discord or dwt.sh; those are
 bot-side adapters. It reads and writes local run files only.
 
-Typed calls (results are JSON-serialisable: dicts, lists, str, float, int,
-bool, None):
+Common typed calls:
 
-    tri = load_run("runs/live")                       # Tri, from <run>/model + <run>/catalog.json
-    tri = with_memory(tri, reviews, locators)          # a new Tri; the old one is untouched
-    review_build(tri, build, n=3)        -> [answer]   # smallest edits, one per archetype
-    complete_build(tri, build)           -> answer     # fill to the talent cap and mantra slots
-    dry_insert(tri, review, probes=())   -> dict       # what one review would change (non-mutating)
-    agreement(tri)                       -> dict       # each review reproduced on its own build
+    tri = load_run("runs/live", reviews=reviews, locators=locators)
+    alternatives = tri.review(build)
+    completion = tri.complete(build)
+    tri.add_reviews([review])  # updates memory; does not refit
 
 Objects and helpers re-exported for callers that need them (types, codecs,
 views, rule language, game data readers) are listed in __all__. Names are
@@ -43,6 +40,7 @@ _EXPORTS: Dict[str, tuple] = {
         "build_from_dict", "build_to_dict", "exclusion_message", "is_silentheart", "legacy_names", "prereq_text",
         "review_from_dict", "review_to_dict", "validate_review")},
     "wield_waived": ("tri.core.context", "wield_waived"),
+    **{n: ("tri.core.context", n) for n in ("review_context", "review_context_token", "token_key")},
     # game data (files only; downloads are bot-side)
     **{n: ("tri.game.gamedata", n) for n in (
         "GameData", "format_reqs", "name_key", "load_gamedata", "load_deepwokenco", "load_any", "merge_gamedata",
@@ -131,13 +129,36 @@ def _answer(a) -> Dict[str, Any]:
 
 
 # ------------------------------------------------------------------ calls
-def load_run(run_dir: str, catalog: Optional["Catalog"] = None) -> "Tri":
-    """A fitted run: <run>/model with <run>/catalog.json (or the catalog given)."""
+def load_run(run_dir: str, catalog: Optional["Catalog"] = None, *,
+             reviews: Optional[Sequence["Review"]] = None,
+             locators: Optional[Sequence["Locator"]] = None,
+             rules: Optional[Sequence[dict]] = None) -> "Tri":
+    """Open a fitted run and optionally replace stored memory and authored rules.
+
+    Omitted inputs retain saved values; empty sequences clear them. Pass typed
+    reviews and locators, not database rows. Invalid reviews raise ReviewError
+    with the review ID. Use the returned model directly.
+    """
+    from copy import deepcopy
     import os
     from tri.core.catalog import Catalog as _C
+    from tri.core.codec import validate_review
+    from tri.core.types import ReviewError
     from tri.engine.facade import Tri as _T
     cat = catalog if catalog is not None else _C.from_json(os.path.join(run_dir, "catalog.json"))
-    return _T.load(os.path.join(run_dir, "model"), cat)
+    if reviews is not None:
+        reviews = list(reviews)
+        for review in reviews:
+            try:
+                validate_review(deepcopy(review), cat)
+            except (ReviewError, KeyError, ValueError) as exc:
+                raise ReviewError(f"review {review.review_id}: {exc}") from exc
+    model = _T.load(os.path.join(run_dir, "model"), cat)
+    if reviews is not None or locators is not None:
+        model.set_memory(model.reviews if reviews is None else reviews, model.locators if locators is None else locators)
+    if rules is not None:
+        model.set_authored(rules)
+    return model
 
 
 def with_memory(tri: "Tri", reviews: Sequence["Review"], locators: Sequence["Locator"]) -> "Tri":
@@ -157,9 +178,10 @@ def review_build(tri: "Tri", build: "Build", n: int = 3, archetype: Optional[str
 
 
 def complete_build(tri: "Tri", build: "Build", archetype: Optional[str] = None,
-                   answers: Optional[dict] = None) -> Dict[str, Any]:
-    """Fill a partial build to the talent cap and mantra slots (JSON)."""
-    return _answer(tri.complete(build, archetype=archetype, answers=answers))
+                   answers: Optional[dict] = None, *,
+                   capacity: Optional[tuple[Optional[int], Optional[int]]] = None) -> Dict[str, Any]:
+    """Fill a partial build to the cap and slot limits, optionally lowered (JSON)."""
+    return _answer(tri.complete(build, capacity=capacity, archetype=archetype, answers=answers))
 
 
 def dry_insert(tri: "Tri", review: "Review", probes: Sequence["Build"] = ()) -> Dict[str, Any]:

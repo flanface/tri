@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Optional
 import discord
 from discord import app_commands
 
-from tri.api import archetype_key
+from tri.api import archetype_key, review_context_token
 
 from ..embeds import clip
 from ..guilds import GuildConfig
@@ -77,7 +77,9 @@ def make_context(bot: TriBot) -> SimpleNamespace:
         if d is None:
             return []
         # build and adds first; NW (missing components) and SG (sidegrade) take any item
-        return choices(bot.svc.search(current, list(dict.fromkeys(d.build_obj().items() + d.adds()
+        b = d.build_obj()
+        tokens = [t for t in bot.svc.catalog.build_context(b)[0] if review_context_token(t)]
+        return choices(bot.svc.search(current, list(dict.fromkeys(tokens + b.items() + d.adds()
                                                                   + list(bot.svc.catalog.items)))))
 
     async def ac_addable(inter: discord.Interaction, current: str):

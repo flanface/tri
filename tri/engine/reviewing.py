@@ -24,6 +24,7 @@ class _Reviewing:
         emb = self._embed if self.space is not None else None
         if emb is not None:
             self._place_many([r.original for r in self.reviews])      # one solve, not one per review
+        self._sync_indicators()                        # the ledger resolves using the current notes and chasm
         kern = ReviewLedger.reach_kernel(self.cfg.ledger) if self.space is not None else None
         if kern is not None and self._barrier_on():
             kern = self.locset.kernel(kern)
@@ -35,7 +36,6 @@ class _Reviewing:
                                    kernel=kern, kernel_many=many,
                                    change_times=self.patches.change_times()) if self.reviews else None
         self._apply_drops()
-        self._sync_indicators()
         self._select()
 
     # ------------------------------------------------------------ selection rules

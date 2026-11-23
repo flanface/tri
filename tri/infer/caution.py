@@ -148,7 +148,8 @@ def assess(tri, build, alts: Sequence, answers=None, mode: str = "review",
         return Caution(not held, held, qs, info)
     # Do not ask for a label if it has no bearing on this answer.
     distinct = [a for a in alts[1:] if a.mode != top.mode and set(a.items()) != set(top.items())]
-    if (distinct or compare) and not ans.archetype and not archetype:
+    stated = getattr(tri, "_stated_for", lambda _: None)(build)
+    if (distinct or compare) and not ans.archetype and not archetype and not stated:
         opts, why, score = [], "", 0.0
         ls = tri.locset
         rd = None

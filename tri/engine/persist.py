@@ -83,7 +83,7 @@ class _Persist:
             r = np.load(os.path.join(path, self.LATENTS), mmap_mode="r")
         except (OSError, ValueError):
             return False
-        return self.space.remember(self.data, np.array(r), key=meta.get("key"))
+        return self.space.remember(self.data, r, key=meta.get("key"))
 
     @classmethod
     def load(cls, path: str, catalog: Catalog, overrides: Optional[dict] = None) -> "Tri":

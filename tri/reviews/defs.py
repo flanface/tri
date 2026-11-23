@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import Dict, List, Optional, Tuple
 
 from tri.core.codec import build_from_dict, build_to_dict, legacy_names
+from tri.core.context import review_context_token, token_key
 from tri.core.types import ABSENT_CONDITION, PRESENT_CONDITION, Build, Reason
 from tri.reviews.variants import family_key, split_archetype
 
@@ -64,7 +65,11 @@ class Claim:
         redundant with / works against / synergy with y need y present;
         needs a, b (NW) holds only where one of a, b is missing; a related
         weapon needs that weapon equipped."""
-        return bool(self.weapons) or (bool(self.item_related) and self.reason in _CONDITIONAL)
+        return bool(self.weapons or self.context) or (bool(self.item_related) and self.reason in _CONDITIONAL)
+
+    @property
+    def context(self) -> Tuple[str, ...]:
+        return tuple(token_key(y) for y in self.related if review_context_token(y))
 
     @property
     def absent_condition(self) -> bool:
@@ -79,7 +84,9 @@ class Claim:
         ws = self.weapons
         if ws and not any(w in items for w in ws):     # items carry the build's "weapon:<name>" tokens
             return False
-        rel = self.item_related
+        if not all(t in items for t in self.context):
+            return False
+        rel = tuple(y for y in self.item_related if not review_context_token(y))
         if not rel or self.reason not in _CONDITIONAL:
             return True
         if self.absent_condition:
@@ -162,6 +169,7 @@ class LocatorConfig:
     twin_min_gain: int = 1                    # a pair is split only if held-out locators corrected - broken >= this
     # indicator notes ("# a: x, y, z" in a review): local, bounded lifts
     indicator_lift: float = 6.0               # nats added to the odds of the noted archetype (own cap)
+    indicator_review_weight: float = 0.5     # explicit local testimony survives sparse locator support
     indicator_floor: float = 0.05             # ...only where the kernel already gives it this much
     anchor_mass: float = 1.0                  # a reviewed build noted "is a" joins a's locator mean with this weight
     tell_z: float = 1.64                      # Wilson z of a tell's balanced precision among the locators

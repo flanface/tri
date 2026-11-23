@@ -132,18 +132,59 @@ def smallest(d: np.ndarray, k: int) -> np.ndarray:
     return np.sort(np.concatenate([lo, eq[: k - len(lo)]]))
 
 
+class ReferenceRows:
+    """Read a shared fitted matrix plus a small review overlay without stacking them."""
+
+    def __init__(self, base: BuildMatrix, extra: Optional[BuildMatrix] = None):
+        self.base, self.extra = base, extra
+        self.cut, self.N = len(base), base.N
+
+    def __len__(self):
+        return self.cut + (len(self.extra) if self.extra is not None else 0)
+
+    def rows(self, name, ids):
+        def take(m, i):
+            if name == "picks":
+                return m.X[i].toarray()
+            if name == "avail":
+                return m.avail(i)
+            return getattr(m, name)[i]
+
+        base = ids < self.cut
+        if base.all():
+            return take(self.base, ids)
+        if not base.any():
+            return take(self.extra, ids - self.cut)
+        first = take(self.base, ids[base])
+        rest = take(self.extra, ids[~base] - self.cut)
+        out = np.empty((len(ids), *first.shape[1:]), dtype=np.result_type(first, rest))
+        out[base], out[~base] = first, rest
+        return out
+
+    def pick_rate(self):
+        num, den = self.base.pick_counts()
+        if self.extra is not None:
+            n, d = self.extra.pick_counts()
+            num += n
+            den += d
+        return num / np.maximum(den, 1e-12), den
+
+
 class FieldWorth:
     """Reference builds with concept coordinates; answers worth around a FieldPoint."""
 
     def __init__(self, ref: BuildMatrix, U: np.ndarray, cfg: Optional[WorthConfig] = None,
                  is_review: Optional[np.ndarray] = None, touched=None, conditions=None, barrier=None,
-                 chasm_corpus: bool = False):
+                 chasm_corpus: bool = False, review_rows: Optional[BuildMatrix] = None):
         self.cfg = cfg or WorthConfig()
-        self.ref = ref
+        self.ref = ReferenceRows(ref, review_rows)
         self.U = U if isinstance(U, RowStack) else RowStack(np.asarray(U, np.float64))
         self.U2 = self.U.sqnorm()
-        self.is_review = np.zeros(len(ref), bool) if is_review is None else is_review
-        self.touched = touched                        # csr [rows, N]: 1 where a review added/removed the item
+        self.is_review = np.zeros(len(self.ref), bool) if is_review is None else is_review
+        if is_review is None and review_rows is not None:
+            self.is_review[len(ref):] = True
+        self.touch_offset = len(ref) if review_rows is not None else 0
+        self.touched = touched                        # csr [review rows, N] when using the overlay
         # {row: {col: (related cols)}}: a change made "because of y" (redundant
         # with y, works against y) is evidence only for builds that have y;
         # for other builds the row abstains on that item.
@@ -176,7 +217,8 @@ class FieldWorth:
         for t, v in times.items():
             self.release_time[t] = v
 
-    def rates(self, pt: FieldPoint, exclude: Sequence[int] = (), picks: Optional[Sequence[int]] = None) -> LocalRates:
+    def rates(self, pt: FieldPoint, exclude: Sequence[int] = (), picks: Optional[Sequence[int]] = None,
+              context=()) -> LocalRates:
         """Worth around the point. exclude: reference rows to skip. picks: the
         query build's item indices (for conditional review changes)."""
         f = self.cfg
@@ -189,38 +231,40 @@ class FieldWorth:
         d2 = self.U.d2(u, self.U2, kmax, exclude)
         k = min(f.k, len(d2))
         nb = smallest(d2, k)
-        kw = self.ref.w[nb] * np.exp(-d2[nb] / (2 * f.bandwidth ** 2))
-        X = self.ref.X[nb].toarray()
-        A = self.ref.masks[self.ref.gid[nb]].astype(np.float64)
+        kw = self.ref.rows("w", nb) * np.exp(-d2[nb] / (2 * f.bandwidth ** 2))
+        X = self.ref.rows("picks", nb)
+        A = self.ref.rows("avail", nb).astype(np.float64)
         chi = None
         if self.chasm_corpus:                                   # borders are chasms
             chi = np.asarray(self.barrier(u, self.U[nb]), float)
             kw = kw * np.where(self.is_review[nb], 1.0, chi)
         fac = None
         if np.isfinite(self.change_time).any():
-            ts = np.nan_to_num(self.ref.ts[nb], nan=-np.inf)
+            ts = np.nan_to_num(self.ref.rows("ts", nb), nan=-np.inf)
             old = (ts[:, None] < self.change_time[None, :]) & ~self.is_review[nb, None]
             fac = np.where(old, f.patch_factor, 1.0)
         if np.isfinite(self.release_time).any():
-            ts = np.nan_to_num(self.ref.ts[nb], nan=-np.inf)
+            ts = np.nan_to_num(self.ref.rows("ts", nb), nan=-np.inf)
             pre = (ts[:, None] < self.release_time[None, :]) & ~self.is_review[nb, None]
             fac = np.where(pre, 0.0, 1.0 if fac is None else fac)
         if self.touched is not None and self.is_review[nb].any():
-            T = self.touched[nb].toarray()
+            rv = self.is_review[nb]
+            T = np.zeros((len(nb), N))
+            T[rv] = self.touched[nb[rv] - self.touch_offset].toarray()
             if T.any():
                 if self.barrier is not None:
                     bf = np.ones(len(nb))
-                    rv = self.is_review[nb]
                     bf[rv] = chi[rv] if chi is not None else self.barrier(u, self.U[nb[rv]])
                     T = T * bf[:, None]
                 boost = 1.0 + (f.review_weight - 1.0) * T
                 if self.conditions:
                     have = set(int(i) for i in picks) if picks is not None else set()
                     for j, row in enumerate(nb):
-                        for col, rel in self.conditions.get(int(row), {}).items():
+                        for col, (rel, tokens) in self.conditions.get(int(row), {}).items():
                             pos = [c for c in rel if c >= 0]
                             neg = [-c - 1 for c in rel if c < 0]          # NW: holds where one is missing
-                            if not all(c in have for c in pos) or (neg and all(c in have for c in neg)):
+                            if (not all(c in have for c in pos) or (neg and all(c in have for c in neg))
+                                    or not all(t in context for t in tokens)):
                                 boost[j, col] = 0.0        # abstain: the change was about items this build lacks
                 fac = boost if fac is None else fac * boost
         if fac is not None:
@@ -231,7 +275,8 @@ class FieldWorth:
             num, den = self._cross(d2, nb, num, den, u)
         m = f.prior_strength
         q = (num + m * base) / (den + m)
-        return LocalRates(q, base, den, nb, kw, _wmedian(self.ref.n_tal[nb], kw), _wmedian(self.ref.n_man[nb], kw))
+        return LocalRates(q, base, den, nb, kw, _wmedian(self.ref.rows("n_tal", nb), kw),
+                          _wmedian(self.ref.rows("n_man", nb), kw))
 
     def _cross(self, d2: np.ndarray, nb: np.ndarray, num: np.ndarray, den: np.ndarray, u=None):
         """Add the cross-archetype ring to the kernel sums."""
@@ -242,13 +287,13 @@ class FieldWorth:
         ring = ring[keep]
         if not len(ring):
             return num, den
-        cw = f.cross_weight * self.ref.w[ring] * np.exp(-d2[ring] / (2 * f.cross_bandwidth ** 2))
+        cw = f.cross_weight * self.ref.rows("w", ring) * np.exp(-d2[ring] / (2 * f.cross_bandwidth ** 2))
         if self.chasm_corpus and u is not None:              # the ring crosses variants, not families
             cw = cw * np.asarray(self.barrier(u, self.U[ring]), float)
-        Xr = self.ref.X[ring].toarray()
-        Ar = self.ref.masks[self.ref.gid[ring]].astype(np.float64)
+        Xr = self.ref.rows("picks", ring)
+        Ar = self.ref.rows("avail", ring).astype(np.float64)
         if np.isfinite(self.release_time).any():
-            ts = np.nan_to_num(self.ref.ts[ring], nan=-np.inf)
+            ts = np.nan_to_num(self.ref.rows("ts", ring), nan=-np.inf)
             pre = ts[:, None] < self.release_time[None, :]
             Xr = np.where(pre, 0.0, Xr); Ar = np.where(pre, 0.0, Ar)
         thin = f.prior_strength / (f.prior_strength + den)      # lambda_t: the ring acts where local support is thin

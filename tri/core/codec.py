@@ -6,13 +6,14 @@ from typing import Iterable, List, Sequence
 
 from tri.core.catalog import Catalog
 from tri.core.tables import MANTRA_SLOT_TYPES
-from tri.core.types import (ADD_REASONS, IFFY_REASONS, RELATIONAL_REASONS, REMOVE_ONLY_REASONS, RETIRED_ACTIONS,
+from tri.core.types import (ADD_REASONS, IFFY_REASONS, PRESENT_CONDITION, RELATIONAL_REASONS, REMOVE_ONLY_REASONS, RETIRED_ACTIONS,
                             Action, Build, Kind, Operation, Reason, Review, ReviewError, Strength)
 
 
 def validate_review(r: Review, catalog: Catalog, strict_capacity: bool = True) -> List[str]:
     """Return a list of warnings; raise ReviewError for contract violations."""
     warn: List[str] = []
+    from tri.core.context import review_context, review_context_token, token_key
     orig = r.original.item_set()
     for o in r.operations:
         if o.item_id not in catalog.items:
@@ -41,6 +42,12 @@ def validate_review(r: Review, catalog: Catalog, strict_capacity: bool = True) -
         if o.action == Action.REMOVE and o.reason in (Reason.SYNERGY_WITH, Reason.LUXURY_MORE):
             raise ReviewError(f"{o.reason.value} is a reason for adds, not removes ({o.item_id})")
         for y in o.related:
+            if review_context_token(y):
+                if o.reason not in PRESENT_CONDITION:
+                    raise ReviewError(f"{y} is context, not a pick; use a synergy or other present-component reason")
+                if token_key(y) not in review_context(r.original, catalog):
+                    raise ReviewError(f"{y} does not match the reviewed build")
+                continue
             if isinstance(y, str) and y.startswith("weapon:"):       # a weapon scopes the claim
                 from tri.game.weapons import weapon_token
                 if weapon_token(y) != y:
@@ -73,7 +80,8 @@ def validate_review(r: Review, catalog: Catalog, strict_capacity: bool = True) -
                                   "which the reviewed build has")
     for n in r.notes or []:
         if n.get("kind") in ("archetype", "core", "avoid"):
-            bad = [y for y in n.get("items") or [] if y not in catalog.items and ":" not in str(y)]
+            bad = [y for y in n.get("items") or [] if y not in catalog.items
+                   and not (n.get("kind") == "archetype" and review_context_token(y))]
             if bad:
                 raise ReviewError(f"note: unknown component {', '.join(map(str, bad))}")
             if n.get("kind") != "archetype" and not n.get("items"):

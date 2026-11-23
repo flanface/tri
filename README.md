@@ -21,7 +21,7 @@ another issue is that while the selection of foundational and conceptuall centra
 
 Hard game constraints (requirements, prerequisites, exclusions, the talent cap and mantra slots) and hand-authored rules filter or force items. Every other item gets one score that combines the fitted field, the pick rate of nearby builds and the reviews in reach. Slots are then filled by score. A review acts as soon as it is stored, with no refit, and reproduces on its own build; when two reviews of near-identical builds disagree, the newer one wins.
 
-An endorsement records why an existing pick stays without editing the build. In a review reply, use `! 3 // reason` to endorse pick 3.
+An endorsement records why an existing pick stays without editing the build. Use `! 3 // reason` to endorse pick 3, `+ Item SY > oath, origin` to record synergy with the build's context, and `# Gank: Item, origin` to record an archetype indicator. Explicit tokens such as `origin:Voidwalker` also work.
 
 ## Interpretability
 
@@ -47,10 +47,8 @@ The [project site](https://flanface.github.io/tri/) hosts the concept space, arc
 
 The [notebooks](notebooks) explain the review-based predictor using small, runnable examples. No corpus or database is needed. Install with `pip install -e ".[notebooks]"` and run `jupyter lab notebooks`.
 
-- [Reviews as claims](notebooks/01_review_claims.ipynb)
-- [Locality, chasms and recency](notebooks/02_locality_and_recency.ipynb)
-- [Review scoring](notebooks/03_review_score.ipynb)
-- [Feasible prediction](notebooks/04_feasible_prediction.ipynb)
+- [Mathematics and implementation](notebooks/01_review_math.ipynb)
+- [Python API usage](notebooks/02_python_usage.ipynb)
 
 ## Acknowledgements
 

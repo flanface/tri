@@ -86,13 +86,13 @@ def avail_key(catalog: Catalog, pr, fi, T=None, tokens=None, lk=None, lk_vocab=N
     for a in (pr, fi, lk):
         if a is not None:
             a = np.ascontiguousarray(a)
-            h.update(str(a.shape).encode()); h.update(a.tobytes())
+            h.update(str(a.shape).encode()); h.update(a.ravel().view(np.uint8))
     h.update("\x1f".join(map(str, lk_vocab or [])).encode())
     h.update("\x1f".join(map(str, tokens or [])).encode())
     if T is not None and getattr(T, "nnz", 0):
         Tc = T.tocsr()
         for a in (Tc.indptr, Tc.indices):
-            h.update(np.ascontiguousarray(a).tobytes())
+            h.update(np.ascontiguousarray(a).ravel().view(np.uint8))
     return h.hexdigest()
 
 
@@ -456,16 +456,22 @@ class BuildMatrix:
     def pick_rate(self, w: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
         """(rate [N], eligible weight [N]): rate_t = sum w x_t / sum w a_t over builds
         that can take t."""
+        picked, elig = self.pick_counts(w)
+        return picked / np.maximum(elig, 1e-12), elig
+
+    def pick_counts(self, w: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray]:
+        """Weighted picked and eligible counts, with bounded sparse temporaries."""
         w = self.w if w is None else w
-        if len(self):
-            Xc = self.X.tocoo()
-            keep = self.masks[self.gid[Xc.row], Xc.col]          # picked and available, no [B,N] copy
-            picked = np.bincount(Xc.col[keep], weights=Xc.data[keep] * w[Xc.row[keep]], minlength=self.N)
-        else:
-            picked = np.zeros(self.N)
+        picked = np.zeros(self.N)
+        for a in range(0, len(self), 16384):
+            z = a + 16384
+            x = self.X[a:z].tocoo(copy=False)
+            group = self.gid[a:z][x.row]
+            keep = self.masks[group, x.col]
+            picked += np.bincount(x.col[keep], weights=x.data[keep] * w[a:z][x.row[keep]], minlength=self.N)
         wg = np.bincount(self.gid, weights=w, minlength=len(self.masks))
         elig = group_dot(wg, self.masks)
-        return picked / np.maximum(elig, 1e-12), elig
+        return picked, elig
 
     def save(self, path: str) -> None:
         np.savez_compressed(path, X_data=self.X.data, X_ind=self.X.indices, X_ptr=self.X.indptr,

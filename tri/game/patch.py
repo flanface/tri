@@ -132,13 +132,16 @@ def remap_build(b: Build, renames: Dict[str, str], new: Catalog) -> Build:
 def remap_review(r: Review, renames: Dict[str, str], new: Catalog) -> Optional[Review]:
     """Review with renamed items; operations on removed items are dropped
     (None if nothing is left)."""
+    from tri.core.context import review_context_token
+    from tri.game.weapons import is_weapon_token
     ops = []
     for o in r.operations:
         i = renames.get(o.item_id, o.item_id)
         if i not in new.index:
             continue
         ops.append(dataclasses.replace(o, item_id=i, related=[renames.get(x, x) for x in o.related
-                                                              if renames.get(x, x) in new.index]))
+                                                              if renames.get(x, x) in new.index
+                                                              or review_context_token(x) or is_weapon_token(x)]))
     if r.operations and not ops:
         return None
     return dataclasses.replace(r, original=remap_build(r.original, renames, new), operations=ops)

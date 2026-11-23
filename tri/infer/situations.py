@@ -28,9 +28,11 @@ class _Situations:
         b = self._answer_weapon(b)             # the asker named the weapon
         pt = self.space.point(b, partial)
         ls = getattr(self, "locset", None)
+        stated = getattr(self, "stated_for", lambda _: None)(b) if force is None and region is None else None
+        read_key = (force or {}).get("key") or stated
         if ls is not None and hasattr(ls, "forget_query"):
             ls.forget_query()                  # no reading carries over from an earlier query
-        ls = ls if ls is not None and (ls.refining or (force or {}).get("key")) else None
+        ls = ls if ls is not None and (ls.refining or read_key) else None
         xa = ls.vec(b) if ls is not None else None
         rd = self.space.reading(pt.u, top=max(max_alternatives, 1))
         fpt = None
@@ -42,7 +44,7 @@ class _Situations:
         if ls is not None and self.ledger is not None:   # the query's own reading (forced archetype)
             emb = getattr(self.ledger, "embed", None)        # sets the review barrier of its claims
             uq = fv if fv is not None else (emb(b) if emb is not None else pt.u)
-            ls.note(uq, xa=xa, force=(force or {}).get("key"), transient=True)
+            ls.note(uq, b=b, xa=xa, force=read_key, transient=True)
         memory = self.ledger.claims_for(b, vec=fv) if self.ledger is not None else {}
         b = self._waive(b, memory)
         b, wr0, memory = self._weapon_base(b, memory)   # hardcoded weapon rules
@@ -79,17 +81,18 @@ class _Situations:
         out = []
         for i, (k, name, p) in enumerate(regs):
             ptq = fpt if fpt is not None else pt if i == 0 and region is None else self.space.point(b, partial, region=k)
-            fine = ls.note(ptq.u, xa=xa, force=(force or {}).get("key"), transient=True) if ls is not None else None
+            key = read_key if i == 0 or force is not None else None
+            fine = ls.note(ptq.u, b=b, xa=xa, force=key, transient=True) if ls is not None else None
             if fine is not None and force is None and region is None and i == 0:
                 j = int(np.argmax(fine))                             # named by the fine reading, not the region
-                if fine[j] >= ls.cfg.min_confidence and ls.read_many(ptq.u[None])[1][0] <= ls.reach:
+                if key in ls.kix or (fine[j] >= ls.cfg.min_confidence and ls.read_many(ptq.u[None])[1][0] <= ls.reach):
                     auto = (self.space.region_auto or [])
                     nm = ls.names[ls.keys[j]]
                     name = f"{nm} ({auto[k]})" if k < len(auto) and auto[k] else nm
             fam = None
-            if ls is not None and (force or {}).get("key") in getattr(ls, "keys", ()):
-                fam = force["key"]                                   # forced: its family, always
-            elif ls is not None and fine is not None and len(ls.keys) >= 2:
+            if ls is not None and key in ls.kix:
+                fam = key                                             # stated/forced: its family, always
+            elif ls is not None and fine is not None:
                 j = int(np.argmax(fine))
                 if fine[j] >= ls.cfg.min_confidence and ls.read_many(ptq.u[None])[1][0] <= ls.reach:
                     fam = ls.keys[j]
@@ -135,7 +138,7 @@ class _Situations:
             out[it] = v
         return out
 
-    def _notes_q(self, q: np.ndarray, u: np.ndarray, fine: Optional[np.ndarray]) -> Dict[str, dict]:
+    def _notes_q(self, q: np.ndarray, u: np.ndarray, fine: Optional[np.ndarray], context=()) -> Dict[str, dict]:
         """Review notes and admin values on worth, in place:
           indicator / core   q_t += note_worth * w,   w = K(u, u_r) * p(a | u)
           avoid              q_t -= note_worth * w
@@ -149,16 +152,23 @@ class _Situations:
         reach = float(ls.reach) if ls is not None else np.inf
         P = None
         for n in self.note_worth:
+            if not all(t in context for t in n.get("tokens", ())):
+                continue
             d = float(np.sqrt(np.maximum(((np.asarray(u, float) - np.asarray(n["u"], float)) ** 2).sum(), 0.0)))
             if d > reach:
                 continue
             pa = 1.0
             if n.get("key") is not None and ls is not None and n["key"] in ls.kix:
+                ai = ls.kix[n["key"]]
                 if fine is not None:
-                    pa = float(fine[ls.kix[n["key"]]])
+                    if n["kind"] == "indicator" and ls.cfg.chasm_hard and fine.argmax() != ai and fine.max() >= ls.cfg.min_confidence:
+                        continue
+                    pa = float(fine[ai])
                 else:
                     P = ls.read_many(np.asarray(u, float)[None])[0][0] if P is None else P
-                    pa = float(P[ls.kix[n["key"]]])
+                    if n["kind"] == "indicator" and ls.cfg.chasm_hard and P.argmax() != ai and P.max() >= ls.cfg.min_confidence:
+                        continue
+                    pa = float(P[ai])
             w = float(np.exp(-d * d / (2 * h * h))) * pa * float(n.get("scale", 1.0))   # answer consensus is scaled down
             if ls is not None and w >= self.cfg.note_floor and len(ls.keys) >= 2:
                 w *= float(ls.barrier_factor(np.asarray(u, float), np.asarray(n["u"], float)[None])[0])  # the chasm

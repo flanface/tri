@@ -118,7 +118,7 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
     @app_commands.guild_only()
     @app_commands.describe(item="talent or mantra available at these stats", strength="how sure you are",
                            reason="default: necessary for the archetype (synergises with, if related is set)",
-                           related="synergises with: the pick it works with")
+                           related="synergises with: a pick, weapon, oath or origin")
     @app_commands.choices(strength=STRENGTH_CHOICES, reason=ADD_REASON_CHOICES)
     @app_commands.autocomplete(item=ac_addable, related=ac_related)
     async def add(inter: discord.Interaction, item: str, strength: app_commands.Choice[str],
@@ -150,7 +150,7 @@ def register(bot: TriBot, c: SimpleNamespace) -> None:
     async def note(inter: discord.Interaction, text: str):
         if not await reviewer(inter):
             return
-        from .replies import Line, _apply_note
+        from ..replies import Line, _apply_note
         try:
             msg = _apply_note(bot.desk, inter.user.id, Line(0, text, "note", note=text.lstrip("#/ ").strip()), bot.svc)
         except DraftError as e:

@@ -308,11 +308,11 @@ class ReviewLedger:
             memo[review_id] = self._context(self.by_id[review_id].original)
         return memo[review_id]
 
-    @staticmethod
-    def _context(b: Build) -> set:
+    def _context(self, b: Build) -> set:
         """A build's picks and its weapons ("weapon:<name>"): what claim conditions read."""
         from tri.game.weapons import build_weapon_tokens
-        return set(b.items()) | build_weapon_tokens(b)
+        from tri.core.context import review_context
+        return set(b.items()) | build_weapon_tokens(b) | review_context(b, self.catalog)
 
     def _weights(self, r: Review) -> ReviewWeights:
         cl = self.claims[r.review_id]

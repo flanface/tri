@@ -1,6 +1,6 @@
 """PassEngine methods: the 4.0 scorer.
 
-One per-item logit on each situation (notebooks/03_review_score.ipynb):
+One per-item logit on each situation (notebooks/01_review_math.ipynb):
 
     z_t = b + a_f L_t + a_n logit(q_t) + a_d D_t + a_p P_t
 
@@ -23,6 +23,7 @@ from typing import Dict, List, Optional, Set, Tuple
 import numpy as np
 
 from tri.core.codec import is_silentheart
+from tri.core.context import review_context
 from tri.core.types import Build, Reason
 from tri.game import priors
 from tri.reviews.authority import build_weapons
@@ -30,7 +31,7 @@ from tri.infer.defs import REVIEW, Alternative, Change, _Sit
 from tri.rules.passes import FOUNDATIONAL, LUXURY
 
 _SIGN = {"add": 1.0, "keep": 1.0, "remove": -1.0}
-#: reasons about the item itself: a directed reach (notebooks/03_review_score.ipynb)
+#: reasons about the item itself: a directed reach (notebooks/01_review_math.ipynb)
 ITEM_REASONS = {Reason.NECESSARY_FOR_ARCHETYPE.value, Reason.GENERALLY_GOOD.value, Reason.NO_SYNERGY.value,
                 Reason.SCENARIO_MISMATCH.value, Reason.BROKEN.value}
 #: reasons about archetype fit: propagated to similar items
@@ -60,13 +61,14 @@ class _Scoring:
         """The scorer's parts on one situation: {z, L, q, D, P, why}."""
         sc = self.cfg
         picks = [self.c.index[i] for i in b.items() if i in self.c.index]
-        lr = self.worth.rates(ptq, exclude=() if sc.sc_nbr_reviews else self._review_rows(), picks=picks)
+        ctx = review_context(b, self.c)
+        lr = self.worth.rates(ptq, exclude=() if sc.sc_nbr_reviews else self._review_rows(), picks=picks, context=ctx)
         q = lr.q.copy()
         ls = getattr(self, "locset", None)
         if fine is not None and ls is not None:                 # overlapping archetypes: the few picks
             q = ls.adjust(q, ptq.u, fine)                       # that tell them apart
         q = priors.adjust_q(q, self.c, b)                       # benchmarks, weapon redundancy
-        ind = self._notes_q(q, ptq.u, fine)                     # reviewer notes, admin values
+        ind = self._notes_q(q, ptq.u, fine, ctx)                # reviewer notes, admin values
         L = np.asarray(ptq.logits, float)
         u = np.asarray(vec if vec is not None else ptq.u, float)
         D, why = self._direct(b, vec, arch, u)

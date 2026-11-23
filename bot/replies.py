@@ -327,7 +327,9 @@ def apply_reply(desk: ReviewDesk, user_id: int, text: str, svc) -> ReplyResult:
             anywhere = ln.reason in ("needs", "sidegrade") or (ln.kind == "iffy" and ln.related)
             rpool = (list(getattr(getattr(svc, "catalog", None), "items", {}) or [])
                      if anywhere else list(b.items()) + desk.drafts[user_id].adds())
-            related = [_item_ref(svc, x, numbered, rpool, weapons=ln.reason not in ("needs", "sidegrade"))
+            from .reviews import context_ref
+            related = [(context_ref(x, b, svc.catalog) if not anywhere else None)
+                       or _item_ref(svc, x, numbered, rpool, weapons=not anywhere)
                        for x in ln.related]
             for item in items:
                 try:
@@ -358,17 +360,21 @@ def _archetype_name(svc, name: str) -> Optional[str]:
     a = getattr(svc, "archetypes", None)
     names = list((a() if callable(a) else a) or [])
     k = re.sub(r"\s*/\s*", " / ", name.strip()).casefold()
-    return next((x for x in names if re.sub(r"\s*/\s*", " / ", x).casefold() == k), None)
+    exact = next((x for x in names if re.sub(r"\s*/\s*", " / ", x).casefold() == k), None)
+    short = [x for x in names if re.sub(r"\s*/\s*", " / ", x.split(" (")[0]).casefold() == k]
+    return exact or (short[0] if len(short) == 1 else None)
 
 
 def _apply_note(desk: ReviewDesk, user_id: int, ln: Line, svc) -> str:
     """A # / // line: archetype indicator, is / not, core / avoid, weapon
     classes or a comment."""
-    from .reviews import describe_note
+    from .reviews import context_ref, describe_note
     n = parse_note(ln.note or "")
     if n["kind"] in ("is", "not"):
         hit = _archetype_name(svc, n["archetype"])
-        n = dict(kind="comment", text=n["text"]) if hit is None else dict(n, archetype=hit)
+        if hit is None:
+            raise DraftError(f"Unknown archetype: {n['archetype']}.")
+        n = dict(n, archetype=hit)
     elif n["kind"] == "weapon":
         from tri.api import resolve_weapon as resolve
         got, bad = [], []
@@ -385,16 +391,15 @@ def _apply_note(desk: ReviewDesk, user_id: int, ln: Line, svc) -> str:
     if n["kind"] == "archetype":
         hit = _archetype_name(svc, n["archetype"])
         if hit is None:
-            n = dict(kind="comment", text=n["text"])          # not a known archetype: keep it as text
+            if not ln.text.lstrip().startswith("//"):
+                raise DraftError(f"Unknown archetype: {n['archetype']}.")
+            n = dict(kind="comment", text=n["text"])
         else:
+            d = desk.require(user_id)
             items = []
             for x in n["items"]:
-                if ":" in x and x.split(":", 1)[0].strip().casefold() in ("oath", "murmur"):
-                    f, v = x.split(":", 1)
-                    items.append(f"{f.strip().casefold()}:{v.strip()}")
-                else:
-                    d = desk.require(user_id)
-                    items.append(_item_ref(svc, x, d.numbered_items(), list(getattr(svc.catalog, "items", {}))))
+                items.append(context_ref(x, d.build_obj(), svc.catalog) or
+                             _item_ref(svc, x, d.numbered_items(), list(svc.catalog.items)))
             n = dict(kind="archetype", archetype=hit, items=items, text=n["text"])
     desk.add_note(user_id, n)
     return "noted " + describe_note(n)

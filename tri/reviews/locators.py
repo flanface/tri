@@ -34,6 +34,7 @@ import uuid
 from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
+from tri.core.context import review_context, token_key
 
 from tri.core.fast import sqdist
 
@@ -193,7 +194,8 @@ class LocatorSet:
         """Reviewers' notes "components C indicate archetype a": dicts with key (archetype
         key), items (column indices), tokens (oath:/murmur: context), u (where the
         reviewed build sits), review_id. Unknown archetypes are ignored."""
-        self.indicators = [dict(i) for i in indicators if i.get("key") in self.kix
+        self.indicators = [dict(i, tokens=[token_key(t) for t in i.get("tokens") or ()])
+                           for i in indicators if i.get("key") in self.kix
                            and (i.get("items") or i.get("tokens"))]
         self._weights()
         self._fine.clear()
@@ -309,9 +311,11 @@ class LocatorSet:
     def _loc_ctx(self) -> List[set]:
         c = self.__dict__.get("_lctx")
         if c is None or len(c) != len(self.locators):
-            from tri.core.context import build_context
-            c = self._lctx = [set(build_context(l.build)[0]) for l in self.locators]
+            c = self._lctx = [self.context(l.build) for l in self.locators]
         return c
+
+    def context(self, b) -> set:
+        return review_context(b, getattr(self.space, "catalog", None))
 
     def tell_weight(self, key: str, items: Sequence[int] = (), tokens: Sequence[str] = ()) -> float:
         """How far holding every item (and context token) singles out archetype key
@@ -348,13 +352,15 @@ class LocatorSet:
     def _weights(self) -> None:
         """Cache omega on every indicator."""
         for ind in self.indicators:
-            ind["omega"] = self.tell_weight(ind["key"], ind.get("items") or (), ind.get("tokens") or ())
+            empirical = self.tell_weight(ind["key"], ind.get("items") or (), ind.get("tokens") or ())
+            ind["omega"] = max(empirical, self.cfg.indicator_review_weight)
 
     def _indicate(self, P: np.ndarray, X, U: Optional[np.ndarray], dmin: Optional[np.ndarray],
                   ctx: Optional[Sequence[set]] = None) -> np.ndarray:
         """Lift the odds of a by e^lift where a build holds every component of an
         indicator for a, sits within reach of the noted build and of a locator, and
-        already gives a at least indicator_floor. One lift per archetype (no stacking)."""
+        already gives a at least indicator_floor. One lift per archetype (no stacking).
+        The locus of a confidently different family is outside the tell's scope."""
         if not self.indicators or U is None:
             return P
         U = np.atleast_2d(np.asarray(U, float))
@@ -376,6 +382,9 @@ class LocatorSet:
                 have = have & np.array([ctx is not None and all(t in ctx[i] for t in toks) for i in range(n)])
             close = np.sqrt(((U - np.asarray(ind["u"], float)[None]) ** 2).sum(1)) <= self.reach
             ok = have & close & near & (P[:, k] >= self.cfg.indicator_floor)
+            if self.cfg.chasm_hard:
+                best = P.max(1)
+                ok &= (P[:, k] >= best - 1e-12) | (best < self.cfg.min_confidence)
             lift[ok, k] = np.maximum(lift[ok, k], L * float(ind.get("omega", 1.0)))
         if not lift.any():
             return P
@@ -387,8 +396,7 @@ class LocatorSet:
         if not self.indicators or b is None:
             return []
         x, _a = self.vec(b)
-        from tri.core.context import build_context
-        ctx = [set(build_context(b)[0])]
+        ctx = [self.context(b)]
         P, dmin, _ = self.read_many(np.asarray(u, float)[None])
         out = []
         save_i = self.indicators
@@ -441,10 +449,7 @@ class LocatorSet:
             p = self.onehot(force)
         elif self.refining and (b is not None or xa is not None):
             x, a = xa if xa is not None else self.vec(b)
-            ctx = None
-            if b is not None:
-                from tri.core.context import build_context
-                ctx = [set(build_context(b)[0])]
+            ctx = [self.context(b)] if b is not None else None
             p = self.refine(P, np.asarray(x, float)[None], np.asarray(a, float)[None], dmin, u[None], ctx)[0]
         else:
             p = P[0]
