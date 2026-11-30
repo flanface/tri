@@ -171,6 +171,7 @@ class LocatorConfig:
     indicator_lift: float = 6.0               # nats added to the odds of the noted archetype (own cap)
     indicator_review_weight: float = 0.5     # explicit local testimony survives sparse locator support
     indicator_floor: float = 0.05             # ...only where the kernel already gives it this much
+    indicator_rival_confidence: float = 0.85  # with a hard chasm, don't challenge a rival this confident
     anchor_mass: float = 1.0                  # a reviewed build noted "is a" joins a's locator mean with this weight
     tell_z: float = 1.64                      # Wilson z of a tell's balanced precision among the locators
     anchor_veto: float = 0.9                  # "not a": k_a is scaled by 1 - veto * K at the noted build

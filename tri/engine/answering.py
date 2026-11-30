@@ -17,6 +17,15 @@ class _Answering:
     """Tri methods: answers: the pass engine, completion, review, worth and explanations."""
 
     # ------------------------------------------------------------ answers
+    def _answer_cache_entry(self, name, inputs, options=()):
+        """Use object identity, not recyclable integer ids."""
+        hit = self._answer_cache.get(name)
+        if hit is not None:
+            old_inputs, old_options, _ = hit
+            if old_options == options and all(a is b for a, b in zip(old_inputs, inputs)):
+                return hit
+        return None
+
     def engine(self) -> PassEngine:
         self._need()
         e = PassEngine(self.catalog, self.space, self.rules, self._worth,
@@ -44,12 +53,13 @@ class _Answering:
         computed once per space and corpus."""
         if self.data is None or self.space is None:
             return None
-        tag = (id(self.space), id(self.data))
-        c = self.__dict__.get("_item_cos")
-        if c is None or c[0] != tag:
+        inputs = (self.space, self.data)
+        options = (self.cfg.seed,)
+        c = self._answer_cache_entry("cosine", inputs, options)
+        if c is None:
             from tri.model.itemsim import worth_cosine
-            c = self._item_cos = (tag, worth_cosine(self.space, self.data, seed=self.cfg.seed))
-        return c[1]
+            c = self._answer_cache["cosine"] = (inputs, options, worth_cosine(self.space, self.data, seed=self.cfg.seed))
+        return c[2]
 
     def _prereq_solo(self):
         """item -> share of the corpus builds with the prerequisite item that
@@ -57,9 +67,10 @@ class _Answering:
         fewer than 5 builds are left out. Cached per corpus."""
         if self.data is None:
             return {}
-        tag = (id(self.data), id(self.catalog))
-        if getattr(self, "_solo_tag", None) == tag:
-            return self._solo
+        inputs = (self.data, self.catalog)
+        hit = self._answer_cache_entry("solo", inputs)
+        if hit is not None:
+            return hit[2]
         c = self.catalog
         deps = {}
         for x in c.ids:
@@ -84,7 +95,7 @@ class _Answering:
             tot = w[rows].sum()
             if tot > 0:
                 out[p] = float(w[rows][~has].sum() / tot)
-        self._solo_tag, self._solo = tag, out
+        self._answer_cache["solo"] = (inputs, (), out)
         return out
 
     def _class_prior(self):
@@ -92,16 +103,14 @@ class _Answering:
         refit. Cached per (corpus, coordinates)."""
         if not self.cfg.infer.focus or self.data is None or self._Zdata is None:
             return None
-        tag = (id(self.data), id(self._Zdata), id(self.catalog))
-        c = self.__dict__.get("_class_prior_cache")
-        if c is not None and c[0] == tag:
-            return c[1]
+        inputs = (self.data, self._Zdata, self.catalog)
+        options = (self.cfg.infer.focus_k,)
+        c = self._answer_cache_entry("class_prior", inputs, options)
+        if c is not None:
+            return c[2]
         from tri.infer.focus import ClassPrior
-        try:
-            cp = ClassPrior.from_matrix(self.data, self._Zdata, self.catalog, self.cfg.infer.focus_k)
-        except Exception:
-            cp = None
-        self.__dict__["_class_prior_cache"] = (tag, cp)
+        cp = ClassPrior.from_matrix(self.data, self._Zdata, self.catalog, self.cfg.infer.focus_k)
+        self._answer_cache["class_prior"] = (inputs, options, cp)
         return cp
 
     def _rule_homes(self) -> Dict[str, set]:
@@ -113,10 +122,12 @@ class _Answering:
         ls, lc = self.locset, self.cfg.locators
         if ls is None or len(ls.keys) < 2 or not lc.chasm_rules or self.data is None or self._Zdata is None:
             return {}
-        tag = (id(ls), id(self.rules), len(self.rules.rules), len(self.data))
-        c = self.__dict__.get("_home_cache")
-        if c is not None and c[0] == tag:
-            return c[1]
+        inputs = (ls, self.rules, self.data, self._Zdata)
+        options = (len(self.rules.rules), self.cfg.seed, lc.chasm_rule_sample, lc.min_confidence,
+                   lc.chasm_rule_min, self.cfg.passes.theta_take)
+        c = self._answer_cache_entry("homes", inputs, options)
+        if c is not None:
+            return c[2]
         n = len(self.data)
         rows = np.arange(n)
         if n > lc.chasm_rule_sample:
@@ -148,7 +159,7 @@ class _Answering:
             fams = set(ev.get("families", ()))
             home |= {k for k in ls.keys if family_key(ls.names.get(k, k)) in fams}   # reviewers kept it there
             out[r.key] = home
-        self.__dict__["_home_cache"] = (tag, out)
+        self._answer_cache["homes"] = (inputs, options, out)
         return out
 
     def review(self, build: Build, max_alternatives: int = 3, region: Optional[int] = None,

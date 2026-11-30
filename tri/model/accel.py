@@ -6,6 +6,8 @@ from typing import Optional
 
 import numpy as np
 
+from tri.model.matrix import before_item_time
+
 DEVICES = ("auto", "cuda", "mps", "cpu", "numpy")
 _warned = set()
 
@@ -192,9 +194,9 @@ def train(space, bm, change_time, rev: np.ndarray, val: Optional[dict], verbose:
             rt_ = torch.as_tensor(rows, device=dev)
             S, C, X, A = data.batch(rows, rt_, dt)
             if rtt is not None:                    # entries of items released after the build: not evidence
-                A = A * ~((ts[rt_, None] < rtt[None, :]) & ~revt[rt_, None])
+                A = A * ~before_item_time(ts[rt_], rtt, revt[rt_])
             if patched:
-                A = A * torch.where((ts[rt_, None] < ctt[None, :]) & ~revt[rt_, None],
+                A = A * torch.where(before_item_time(ts[rt_], ctt, revt[rt_]),
                                     torch.tensor(f.patch_factor, dtype=dt, device=dev),
                                     torch.tensor(1.0, dtype=dt, device=dev))
             Z = C @ E + r[rt_]

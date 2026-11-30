@@ -6,16 +6,20 @@ from scipy import sparse
 
 from bot.replies import Line, _apply_note, apply_reply
 from bot.reviews import Draft, DraftError, ReviewDesk
-from tri.api import Action, Build, Catalog, Item, Kind, Locator, Operation, Reason, Review, ReviewError, load_run, validate_review
+from tri.api import Action, Build, Catalog, Item, Kind, Locator, Operation, Reason, Review, ReviewError, Tri, load_run, validate_review
 from tri.core.codec import build_to_dict
+from tri.engine.defs import TriConfig
 from tri.engine.fitting import _Fitting
-from tri.infer.situations import _Situations
-from tri.model.defs import WorthConfig
-from tri.model.matrix import BuildMatrix
+from tri.infer.engine import PassEngine
+from tri.infer.scorer import weighted_score
+from tri.model.defs import SpaceConfig, WorthConfig
+from tri.model.matrix import BuildMatrix, before_item_time
+from tri.model.space import ConceptSpace
 from tri.model.worth import FieldWorth, RowStack
 from tri.reviews.authority import ReviewLedger
 from tri.reviews.defs import LocatorConfig
 from tri.reviews.locators import LocatorSet
+from tri.rules.passes import Rulebook
 
 
 def _catalog():
@@ -74,9 +78,8 @@ def test_indicator_works_with_precomputed_vectors_and_respects_reach_and_chasm()
     space.point = lambda *args, **kw: NS(u=u)
     space.reading = lambda *args, **kw: NS(regions=[(0, "region", 1.)])
     space.region_auto = []
-    engine = _Situations()
-    engine.space, engine.locset, engine.c, engine.ledger = space, ls, cat, None
-    engine.cfg, engine.rb = NS(), NS()
+    engine = PassEngine(cat, space, Rulebook(cat), None)
+    engine.locset = ls
     engine._answer_weapon = lambda b: b
     engine._waive = lambda b, _: b
     engine._weapon_base = lambda b, m: (b, NS(forbid={}), m)
@@ -88,6 +91,44 @@ def test_indicator_works_with_precomputed_vectors_and_respects_reach_and_chasm()
     assert engine.situations(_build(origin="Castaway"), 1)[0].family is None
     engine.stated_for = lambda _: "duel"
     assert engine.situations(_build(), 1)[0].family == "duel"
+
+
+def test_indicator_changes_close_family_call_in_reading_and_inference():
+    cat = _catalog()
+    u = np.array([.12])
+    space = NS(cfg=NS(bandwidth=1.), catalog=cat, ys=lambda builds: np.array([[-1.], [1.]]),
+               u_of=lambda y: y, point=lambda *args, **kw: NS(u=u), region_auto=[],
+               reading=lambda *args, **kw: NS(regions=[(0, "region", 1.)]))
+    ls = LocatorSet([Locator("a", _build(), "Gank"), Locator("b", _build(), "Duel")], space,
+                    LocatorConfig(refine=False), reach=1.5,
+                    vec=lambda b: (np.array([i in b.item_set() for i in cat.ids]), np.ones(2)))
+    b = _build()
+    tri = Tri(cat)
+    tri.space, tri.locset = space, ls
+    tri._embed = lambda _: np.array([0.])
+    tri.reviews = [Review("tell", _build(), [], "reviewer",
+                          notes=[{"kind": "archetype", "archetype": "Gank", "items": ["A", "Oath: Arc Warder"]}])]
+    tri._sync_indicators()
+    coarse = ls.read(u)
+    assert coarse.best == "Duel" and .5 < coarse.confidence < .6
+    assert ls.read(u, b=b, compete=True).archetype == "Gank"
+    assert ls.read(u, b=b).archetype == "Duel"
+    assert ls.indicated(u, b)[0]["review_id"] == "tell"
+    for nonmatch in (_build(items=("B",)), _build(oath="Silentheart")):
+        assert ls.read(u, b=nonmatch, compete=True).archetype == "Duel"
+        assert ls.indicated(u, nonmatch) == []
+    assert ls.read(u, b=b, force="duel", compete=True).archetype == "Duel"
+    assert ls.indicated(u, b, force="duel") == []
+
+    engine = PassEngine(cat, space, Rulebook(cat), None)
+    engine.locset = ls
+    engine._score = lambda *args: dict(z=np.zeros(2), indicative={}, support=np.zeros(2))
+    assert engine.situations(b, 1)[0].family == "gank"
+    assert engine.situations(_build(items=("B",)), 1)[0].family == "duel"
+    engine._review_scored = lambda b, s, locked, keep_size: s.family
+    assert engine.review(b, 1) == ["gank"]
+    engine.ledger = ReviewLedger(tri.reviews, cat)
+    assert engine.review(b, 1) == ["duel"]
 
 
 def test_newest_statement_names_own_build_and_denial_clears_it():
@@ -120,3 +161,53 @@ def test_worth_overlay_matches_combined_rows_and_gates_context():
     np.testing.assert_allclose(overlay.rates(point).q, stacked.rates(point).q)
     overlay.conditions = {2: {1: ((), ("oath:arcwarder", "origin:voidwalker"))}}
     assert overlay.rates(point, context={"oath:arcwarder", "origin:voidwalker"}).q[1] > overlay.rates(point).q[1]
+
+
+def test_worth_inherits_space_settings_but_preserves_saved_overrides():
+    base = BuildMatrix.from_builds([_build(), _build(items=("B",))], _catalog())
+    coords = np.array([[0.], [1.]])
+    point = NS(u=np.array([0.]), logits=np.zeros(2))
+    cfg = TriConfig()
+    cfg.space.bandwidth, cfg.space.patch_factor = 1.2, 0.75
+
+    def rates(config):
+        restored = TriConfig.from_dict(config.to_dict())
+        worth = FieldWorth(base, coords, restored.worth, space_cfg=restored.space)
+        worth.set_change_times({0: 1.0})
+        return worth.rates(point)
+
+    inherited = rates(cfg)
+    cfg.worth.bandwidth, cfg.worth.patch_factor = 1.2, 0.75
+    explicit = rates(cfg)
+    np.testing.assert_array_equal(inherited.weights, explicit.weights)
+    np.testing.assert_array_equal(inherited.support, explicit.support)
+    cfg.worth.bandwidth, cfg.worth.patch_factor = 0.6, 0.25
+    legacy = rates(cfg)
+    assert legacy.weights.sum() < inherited.weights.sum()
+    assert legacy.support[0] < inherited.support[0]
+
+
+def test_core_accepts_plain_scoring_kernel_and_metric_functions():
+    cat = _catalog()
+    base = BuildMatrix.from_builds([_build(), _build(items=("B",))], cat)
+    coords = np.array([[0.], [1.]])
+    point = NS(u=np.array([0.]), logits=np.zeros(2))
+    cfg = WorthConfig(k=2)
+    worth = FieldWorth(base, coords, cfg, kernel=lambda d2, h: np.ones_like(d2))
+    np.testing.assert_array_equal(worth.rates(point).weights, base.w)
+
+    metric = ConceptSpace(cat, SpaceConfig(metric_calibrate=False),
+                          metric_weights=lambda bm, rows, y: np.array([1., 2.]))
+    np.testing.assert_array_equal(metric.metric_weights(base, Y=coords), [1., 2.])
+
+    parts = {"x": np.array([1., 2.])}
+    np.testing.assert_array_equal(weighted_score(1., parts, [(2., lambda p: p["x"])]), [3., 5.])
+
+
+def test_item_time_mask_keeps_boundary_and_optionally_exempts_reviews():
+    t = np.array([-np.inf, 10., 20.])
+    item_times = np.array([-np.inf, 10., 30.])
+    expected = [[False, True, True], [False, False, True], [False, False, True]]
+    np.testing.assert_array_equal(before_item_time(t, item_times), expected)
+    expected[-1] = [False, False, False]
+    np.testing.assert_array_equal(before_item_time(t, item_times, np.array([False, False, True])), expected)

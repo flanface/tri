@@ -18,6 +18,7 @@ reproduces on its own build.
 """
 from __future__ import annotations
 
+from operator import itemgetter
 from typing import Dict, List, Optional, Set, Tuple
 
 import numpy as np
@@ -46,6 +47,14 @@ def _logit(p: np.ndarray, eps: float = 1e-3) -> np.ndarray:
     return np.log(p / (1 - p))
 
 
+def weighted_score(bias, parts, terms):
+    """Add each weighted per-item function of the evidence, in order."""
+    z = bias
+    for weight, values in terms:
+        z = z + weight * values(parts)
+    return z
+
+
 class _Scoring:
     """PassEngine methods: the 4.0 scorer and its slot filler."""
 
@@ -64,7 +73,7 @@ class _Scoring:
         ctx = review_context(b, self.c)
         lr = self.worth.rates(ptq, exclude=() if sc.sc_nbr_reviews else self._review_rows(), picks=picks, context=ctx)
         q = lr.q.copy()
-        ls = getattr(self, "locset", None)
+        ls = self.locset
         if fine is not None and ls is not None:                 # overlapping archetypes: the few picks
             q = ls.adjust(q, ptq.u, fine)                       # that tell them apart
         q = priors.adjust_q(q, self.c, b)                       # benchmarks, weapon redundancy
@@ -72,9 +81,16 @@ class _Scoring:
         L = np.asarray(ptq.logits, float)
         u = np.asarray(vec if vec is not None else ptq.u, float)
         D, why = self._direct(b, vec, arch, u)
-        P, pwhy = self._propagated(b, vec, arch, u, why)
-        z = sc.sc_bias + sc.sc_field * L + sc.sc_nbr * _logit(q) + sc.sc_direct * D + sc.sc_prop * P
-        return dict(z=z, L=L, q=q, D=D, P=P, why=why, pwhy=pwhy, support=lr.support, indicative=ind,
+        P = self._propagated(b, vec, arch, u, why)
+        parts = dict(L=L, q=q, D=D, P=P)
+        terms = (
+            (sc.sc_field, itemgetter("L")),
+            (sc.sc_nbr, lambda p: _logit(p["q"])),
+            (sc.sc_direct, itemgetter("D")),
+            (sc.sc_prop, itemgetter("P")),
+        )
+        z = weighted_score(sc.sc_bias, parts, terms)
+        return dict(z=z, **parts, why=why, support=lr.support, indicative=ind,
                     vec=vec, arch=arch, u=np.asarray(ptq.u, float))
 
     def _claims_in_reach(self, b: Build, vec, arch: Optional[str], floor: Optional[float] = None):
@@ -90,7 +106,7 @@ class _Scoring:
         S = led.sims_to(b, vec)
         items = led._context(b)
         mine = build_weapons(b)
-        st = getattr(self, "stated", None) or {}
+        st = self.stated
         same = led.cfg.sim_same
         out, seen = [], set()
         for i in np.flatnonzero(S >= lo)[::-1]:                  # newest first
@@ -179,7 +195,7 @@ class _Scoring:
                 why[c.item] = (abs(w), c, r.review_id, sim)
         return D, why
 
-    def _propagated(self, b: Build, vec, arch, u, why) -> Tuple[np.ndarray, Dict[str, tuple]]:
+    def _propagated(self, b: Build, vec, arch, u, why) -> np.ndarray:
         """P [N] (sc_propagate): an explicit add / remove of item t with an
         archetype-fit reason nudges each unclaimed item s by
             sign w_c K_c max(0, cos(s, t) - tau) / (1 - tau),
@@ -187,15 +203,14 @@ class _Scoring:
         binds; skipped across the two sides of a sidegrade."""
         N = len(self.c.ids)
         P = np.zeros(N)
-        C = getattr(self, "item_cos", None)
+        C = self.item_cos
         if not self.cfg.sc_propagate or C is None or not why:
-            return P, {}
+            return P
         tau = float(self.cfg.sc_tau)
         claimed = np.zeros(N, bool)
         for it in why:
             claimed[self.c.index[it]] = True
         opp = self._opposite_sides()
-        out: Dict[str, tuple] = {}
         for c, r, sim, glob in self._claims_in_reach(b, vec, arch, self._reach_floor()):
             if c.label not in ("add", "remove") or c.reason not in FIT_REASONS:
                 continue
@@ -209,14 +224,14 @@ class _Scoring:
             for s_ in opp.get(t, ()):
                 m[s_] = 0.0
             P += _SIGN[c.label] * c.weight * k * m
-        return P, out
+        return P
 
     def _opposite_sides(self) -> Dict[int, Set[int]]:
         """item -> items on the other side of a sidegrade."""
         o = self.__dict__.get("_opp")
         if o is None:
             o = {}
-            for g in getattr(self, "sidegrades", None) or ():
+            for g in self.sidegrades:
                 A = [self.c.index[i] for i in g.a if i in self.c.index]
                 B = [self.c.index[i] for i in g.b if i in self.c.index]
                 for x in A:

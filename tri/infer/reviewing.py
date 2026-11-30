@@ -18,9 +18,15 @@ class _Reviewing:
                keep_size: bool = False) -> List[Alternative]:
         """Smallest edits of a full build, one Alternative per plausible archetype
         (force: just the forced one). keep_size: keep the input's counts instead
-        of filling its capacity (InferConfig.fill_capacity)."""
+        of filling its capacity."""
+        # Preserve answers on the originals of stored reviews. A close-call
+        # indicator can challenge a tentative family on new queries instead.
+        own = self.ledger is not None and any(
+            r.original.build_id == b.build_id if b.build_id else r.original == b
+            for r in self.ledger.reviews
+        )
         return [self._review_scored(b, s, set(locked), keep_size)
-                for s in self.situations(b, max_alternatives, region, force=force)]
+                for s in self.situations(b, max_alternatives, region, force=force, compete=not own)]
 
     def _offers(self, s: _Sit, sel: Set[str], fixed: Set[str]) -> List[dict]:
         """The other side of every sidegrade the answer is committed to: picks

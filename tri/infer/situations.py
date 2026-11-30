@@ -22,15 +22,16 @@ class _Situations:
 
     # ------------------------------------------------------------ situation
     def situations(self, b: Build, max_alternatives: int = 3, region: Optional[int] = None,
-                   partial: bool = False, force: Optional[dict] = None) -> List[_Sit]:
+                   partial: bool = False, force: Optional[dict] = None, *,
+                   compete: bool = True) -> List[_Sit]:
         """force: a forced archetype from Tri.force(): {name, key, latent} for a named
         archetype (its locators' mean latent), or {name, region} for a region."""
         b = self._answer_weapon(b)             # the asker named the weapon
         pt = self.space.point(b, partial)
-        ls = getattr(self, "locset", None)
-        stated = getattr(self, "stated_for", lambda _: None)(b) if force is None and region is None else None
+        ls = self.locset
+        stated = self.stated_for(b) if force is None and region is None else None
         read_key = (force or {}).get("key") or stated
-        if ls is not None and hasattr(ls, "forget_query"):
+        if ls is not None:
             ls.forget_query()                  # no reading carries over from an earlier query
         ls = ls if ls is not None and (ls.refining or read_key) else None
         xa = ls.vec(b) if ls is not None else None
@@ -42,9 +43,9 @@ class _Situations:
         # (its forced coordinates), not of wherever its few picks happen to sit
         fv = fpt.u if fpt is not None else None
         if ls is not None and self.ledger is not None:   # the query's own reading (forced archetype)
-            emb = getattr(self.ledger, "embed", None)        # sets the review barrier of its claims
+            emb = self.ledger.embed                        # sets the review barrier of its claims
             uq = fv if fv is not None else (emb(b) if emb is not None else pt.u)
-            ls.note(uq, b=b, xa=xa, force=read_key, transient=True)
+            ls.note(uq, b=b, xa=xa, force=read_key, transient=True, compete=compete)
         memory = self.ledger.claims_for(b, vec=fv) if self.ledger is not None else {}
         b = self._waive(b, memory)
         b, wr0, memory = self._weapon_base(b, memory)   # hardcoded weapon rules
@@ -56,7 +57,7 @@ class _Situations:
             for it in wr0.forbid:
                 if it in self.c.index:
                     avail[self.c.index[it]] = False
-        wh = [self.c.index[i] for i in (getattr(self, "withheld", None) or ()) if i in self.c.index and i not in b.items()]
+        wh = [self.c.index[i] for i in self.withheld if i in self.c.index and i not in b.items()]
         if wh:                                 # adds held for thin evidence are not taken here
             avail = list(avail)
             for t in wh:
@@ -82,7 +83,8 @@ class _Situations:
         for i, (k, name, p) in enumerate(regs):
             ptq = fpt if fpt is not None else pt if i == 0 and region is None else self.space.point(b, partial, region=k)
             key = read_key if i == 0 or force is not None else None
-            fine = ls.note(ptq.u, b=b, xa=xa, force=key, transient=True) if ls is not None else None
+            fine = (ls.note(ptq.u, b=b, xa=xa, force=key, transient=True, compete=compete)
+                    if ls is not None else None)
             if fine is not None and force is None and region is None and i == 0:
                 j = int(np.argmax(fine))                             # named by the fine reading, not the region
                 if key in ls.kix or (fine[j] >= ls.cfg.min_confidence and ls.read_many(ptq.u[None])[1][0] <= ls.reach):
@@ -109,7 +111,7 @@ class _Situations:
             av, foc = self._focus(b, mem, avail, q, ptq.u)
             ctx = Ctx({s: int(v) for s, v in b.highest_stats.items()}, set(b.items()),
                       set(context_tokens(b)) | rule_tokens(b, archetype=arch), k, av,
-                      groups=getattr(self.rb, "groups", None) or None)       # literals
+                      groups=self.rb.groups or None)       # literals
             feats = context_features(b) | {f"region:{k}"}
             if fam is not None:                                      # scope of OFF_ARCHETYPE rules (strong SM)
                 feats.add(f"family:{family_key(ls.names.get(fam, fam))}")
@@ -125,7 +127,7 @@ class _Situations:
         """ A claim from a review whose reviewer states the build's
         archetype ("is" note) does not cross into another family: borders are
         chasms. Generally-good claims and claims on the same build are kept."""
-        st = getattr(self, "stated", None) or {}
+        st = self.stated
         if not arch or not st or not memory:
             return memory
         same = self.ledger.cfg.sim_same if self.ledger is not None else 1.0
@@ -147,7 +149,7 @@ class _Situations:
         the reading of the note's archetype (1 when it has none). Returns the
         components each indicator / core note rated, for the answer."""
         out: Dict[str, dict] = {}
-        ls = getattr(self, "locset", None)
+        ls = self.locset
         h = float(ls.h) if ls is not None else float(self.space.cfg.bandwidth)
         reach = float(ls.reach) if ls is not None else np.inf
         P = None
@@ -214,7 +216,7 @@ class _Situations:
         allowed, src = FO.evidence(b, self.c, memory, self._binds)
         share: Dict[str, float] = {}
         cand: Dict[str, List[float]] = {}
-        wa = getattr(self, "weapon_answer", None)
+        wa = self.weapon_answer
         if not allowed and wa:                          # the asker named the class
             allowed, src = {wa}, "answer"
         if not allowed:
@@ -251,12 +253,12 @@ class _Situations:
     def _answer_weapon(self, b: Build) -> Build:
         """The weapon the asker named (Answers.weapon, a weapon name) when the build
         records none: it is read as equipped."""
-        w = getattr(self, "weapon_name", None)
+        w = self.weapon_name
         if main_weapons(b):
             return b
         if w:
             return dataclasses.replace(b, meta={**(b.meta or {}), "weapon": w})
-        wa = getattr(self, "weapon_answer", None)      # a class answer feeds the weapon rules
+        wa = self.weapon_answer                      # a class answer feeds the weapon rules
         if wa:
             return dataclasses.replace(b, meta={**(b.meta or {}), "weapon_class": wa})
         return b

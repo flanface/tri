@@ -174,8 +174,9 @@ class _Archetypes:
         if self.locset is None:
             return dict(archetype=None, located=False, locators=0)
         u = self.space.point(build, loo=False).u
-        out = self.locset.read(u, b=build, force=self._stated_for(build)).to_dict()
-        ind = self.locset.indicated(u, build)
+        force = self._stated_for(build)
+        out = self.locset.read(u, b=build, force=force, compete=True).to_dict()
+        ind = self.locset.indicated(u, build, force=force)
         if ind:
             out["indicated"] = ind                     # reviewers' indicator notes that lift this reading
         self._add_variant(out, u, build)
@@ -250,9 +251,10 @@ class _Archetypes:
         d = self.space.reading(pt.u).to_dict()
         if self.locset is not None:
             u = self.space.point(build, loo=False).u
-            d["archetype"] = self._add_variant(self.locset.read(u, b=build, force=self._stated_for(build)).to_dict(),
+            force = self._stated_for(build)
+            d["archetype"] = self._add_variant(self.locset.read(u, b=build, force=force, compete=True).to_dict(),
                                                u, build)
-            ind = self.locset.indicated(u, build)
+            ind = self.locset.indicated(u, build, force=force)
             if ind:
                 d["archetype"]["indicated"] = ind
         d["style"] = style_of(build, list((build.meta or {}).get("weapons") or []) if build.meta else [])

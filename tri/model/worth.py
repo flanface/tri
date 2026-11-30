@@ -26,13 +26,17 @@ changed they count `review_weight` times, so one review moves worth for those
 items on every build near it at once; for unmarked items they count once."""
 from __future__ import annotations
 
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 import numpy as np
 
-from tri.model.defs import FieldPoint, LocalRates, WorthConfig
-from tri.model.matrix import BuildMatrix
+from tri.model.defs import FieldPoint, LocalRates, SpaceConfig, WorthConfig
+from tri.model.matrix import BuildMatrix, before_item_time
 from tri.model.space import sigmoid
+
+
+def gaussian_kernel(distance_squared, bandwidth):
+    return np.exp(-distance_squared / (2 * bandwidth ** 2))
 
 
 class RowStack:
@@ -175,8 +179,12 @@ class FieldWorth:
 
     def __init__(self, ref: BuildMatrix, U: np.ndarray, cfg: Optional[WorthConfig] = None,
                  is_review: Optional[np.ndarray] = None, touched=None, conditions=None, barrier=None,
-                 chasm_corpus: bool = False, review_rows: Optional[BuildMatrix] = None):
+                 chasm_corpus: bool = False, review_rows: Optional[BuildMatrix] = None, *,
+                 space_cfg: Optional[SpaceConfig] = None,
+                 kernel: Callable[[np.ndarray, float], np.ndarray] = gaussian_kernel):
         self.cfg = cfg or WorthConfig()
+        self.space_cfg = space_cfg if space_cfg is not None else SpaceConfig()
+        self.kernel = kernel
         self.ref = ReferenceRows(ref, review_rows)
         self.U = U if isinstance(U, RowStack) else RowStack(np.asarray(U, np.float64))
         self.U2 = self.U.sqnorm()
@@ -191,6 +199,7 @@ class FieldWorth:
         self.conditions = conditions or {}
         self.change_time = np.full(ref.N, -np.inf)    # [N] latest patch time per item
         self.release_time = np.full(ref.N, -np.inf)   # [N] when the item entered the game
+        self._rate = None
         # (u, U_rows) -> [rows] in [0, 1]: scales a reviewed build's boost when the
         # administrators' locators put it and the query under different archetypes
         self.barrier = barrier
@@ -203,7 +212,7 @@ class FieldWorth:
 
     def pick_rate(self):
         """(rate [N], eligible weight [N]) of the reference builds, computed once."""
-        if getattr(self, "_rate", None) is None:
+        if self._rate is None:
             self._rate = self.ref.pick_rate()
         return self._rate
 
@@ -231,7 +240,8 @@ class FieldWorth:
         d2 = self.U.d2(u, self.U2, kmax, exclude)
         k = min(f.k, len(d2))
         nb = smallest(d2, k)
-        kw = self.ref.rows("w", nb) * np.exp(-d2[nb] / (2 * f.bandwidth ** 2))
+        bandwidth = self.space_cfg.bandwidth if f.bandwidth is None else f.bandwidth
+        kw = self.ref.rows("w", nb) * self.kernel(d2[nb], bandwidth)
         X = self.ref.rows("picks", nb)
         A = self.ref.rows("avail", nb).astype(np.float64)
         chi = None
@@ -239,13 +249,17 @@ class FieldWorth:
             chi = np.asarray(self.barrier(u, self.U[nb]), float)
             kw = kw * np.where(self.is_review[nb], 1.0, chi)
         fac = None
-        if np.isfinite(self.change_time).any():
+        changed = np.isfinite(self.change_time).any()
+        released = np.isfinite(self.release_time).any()
+        if changed or released:
             ts = np.nan_to_num(self.ref.rows("ts", nb), nan=-np.inf)
-            old = (ts[:, None] < self.change_time[None, :]) & ~self.is_review[nb, None]
-            fac = np.where(old, f.patch_factor, 1.0)
-        if np.isfinite(self.release_time).any():
-            ts = np.nan_to_num(self.ref.rows("ts", nb), nan=-np.inf)
-            pre = (ts[:, None] < self.release_time[None, :]) & ~self.is_review[nb, None]
+            reviews = self.is_review[nb]
+        if changed:
+            old = before_item_time(ts, self.change_time, reviews)
+            patch_factor = self.space_cfg.patch_factor if f.patch_factor is None else f.patch_factor
+            fac = np.where(old, patch_factor, 1.0)
+        if released:
+            pre = before_item_time(ts, self.release_time, reviews)
             fac = np.where(pre, 0.0, 1.0 if fac is None else fac)
         if self.touched is not None and self.is_review[nb].any():
             rv = self.is_review[nb]
@@ -287,14 +301,14 @@ class FieldWorth:
         ring = ring[keep]
         if not len(ring):
             return num, den
-        cw = f.cross_weight * self.ref.rows("w", ring) * np.exp(-d2[ring] / (2 * f.cross_bandwidth ** 2))
+        cw = f.cross_weight * self.ref.rows("w", ring) * self.kernel(d2[ring], f.cross_bandwidth)
         if self.chasm_corpus and u is not None:              # the ring crosses variants, not families
             cw = cw * np.asarray(self.barrier(u, self.U[ring]), float)
         Xr = self.ref.rows("picks", ring)
         Ar = self.ref.rows("avail", ring).astype(np.float64)
         if np.isfinite(self.release_time).any():
             ts = np.nan_to_num(self.ref.rows("ts", ring), nan=-np.inf)
-            pre = ts[:, None] < self.release_time[None, :]
+            pre = before_item_time(ts, self.release_time)
             Xr = np.where(pre, 0.0, Xr); Ar = np.where(pre, 0.0, Ar)
         thin = f.prior_strength / (f.prior_strength + den)      # lambda_t: the ring acts where local support is thin
         return num + thin * (cw @ Xr), den + thin * (cw @ Ar)

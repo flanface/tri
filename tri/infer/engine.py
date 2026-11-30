@@ -64,13 +64,23 @@ class PassEngine(_Situations, _Constraints, _Completion, _Reviewing, _Scoring):
         self.manual: Dict[str, str] = {}               # item -> foundational | central | luxury (admin)
         self.released: Set[str] = set()                # own picks answered "not central": may be replaced
         self.refused: Set[str] = set()                 # own picks answered "do not want": removed
+        self.wanted: Set[str] = set()
+        self.withheld: Set[str] = set()
+        self.weapon_name: Optional[str] = None
+        self.weapon_answer: Optional[str] = None
         self.unrated_items: Set[str] = set()           # items added after the corpus (Tri.extend_catalog)
         self.sidegrades: list = []                     # [Sidegrade] (tri.sidegrades)
         self.note_worth: List[dict] = []               # indicator / core / avoid notes (Tri._sync_indicators)
         self.values: Dict[str, float] = {}             # admin flat value offsets (Tri.set_values)
         self.locset = None
+        self.stated: Dict[str, str] = {}
+        self.stated_for = lambda _: None
+        self.rule_home: Dict[str, set] = {}
+        self.item_cos: Optional[np.ndarray] = None
         self.class_prior = None                        # tri.focus.ClassPrior from the corpus (Tri.engine)
         self.solo: Dict[str, float] = {}               # prerequisite -> corpus share without its dependants
+        self._ban_set: Set[str] = set()
+        self._mver = 0
         self.is_tal = np.array([catalog.items[i].kind == Kind.TALENT for i in catalog.ids])
         # talent cap: talents <= talent_cap_base - cap_per_mantra * (mantras not of an exempt type)
         self._talents = {i for i in catalog.ids if catalog.items[i].kind == Kind.TALENT}

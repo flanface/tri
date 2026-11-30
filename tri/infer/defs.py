@@ -21,15 +21,10 @@ class InferConfig:
     """Inference knobs. Worth values are local pick rates in [0, 1]."""
     swap_margin: float = 0.15      # luxury swap needs this much more worth
     max_swaps: int = 3
-    # a worth swap never takes out a pick reviews of similar builds kept, nor
-    # brings in one they removed or left out (any such claim, binding or not)
-    swap_guard: bool = True
     rule_tiers: bool = True        # foundational / central talents come from rules only, never by worth
     tier_fallback: bool = True     # ... unless no luxury talent fits and the talent cap is unfilled
     tier_context: bool = True      # tiers are read per build: F / C with no rule firing here = luxury here
     no_fit_rate: float = 0.05      # a dropped pick taken this rarely nearby -> no_synergy
-    iffy_margin: float = 0.08      # kept luxury pick within this of the best alternative -> iffy
-    max_iffy_frac: float = 0.2
     min_plausibility: float = 0.2  # regions shown as alternative archetypes
     anchor_min_worth: float = 0.3  # a current pick anchors central rules only if required or at least this worth
     memory_hard: float = 0.5       # claim strength at or above this overrides; below it nudges worth
@@ -44,10 +39,8 @@ class InferConfig:
     value_cap: float = 0.5         # largest admin flat value offset, either way
     emit_margin: float = 0.0       # Tri.as_review emits a change only at evidence margin >= this
     strong_margin: float = 0.5     # ... and marks it strong at margin >= this
-    fill_capacity: bool = True     # analysis fills empty mantra slots, then talents to the cap, before swaps
     emit_iffy: bool = False        # ... and writes iffy marks (reviewers rarely do: 1 in 150 real marks)
     central_rounds: int = 4
-    repair_rounds: int = 6         # rule re-checks after swaps
     cold_support: float = 1.0      # an unrated item with less local support than this has no worth evidence
     focus: bool = True             # commit to one weapon class before luxuries (v2.24, tri.focus)
     focus_k: int = 150             # class prior: nearest labelled corpus builds

@@ -355,19 +355,14 @@ class LocatorSet:
             empirical = self.tell_weight(ind["key"], ind.get("items") or (), ind.get("tokens") or ())
             ind["omega"] = max(empirical, self.cfg.indicator_review_weight)
 
-    def _indicate(self, P: np.ndarray, X, U: Optional[np.ndarray], dmin: Optional[np.ndarray],
-                  ctx: Optional[Sequence[set]] = None) -> np.ndarray:
-        """Lift the odds of a by e^lift where a build holds every component of an
-        indicator for a, sits within reach of the noted build and of a locator, and
-        already gives a at least indicator_floor. One lift per archetype (no stacking).
-        The locus of a confidently different family is outside the tell's scope."""
+    def _indicator_matches(self, P, X, U, dmin, ctx, compete):
+        """Yield local, complete indicator matches with enough initial family support."""
         if not self.indicators or U is None:
-            return P
+            return
         U = np.atleast_2d(np.asarray(U, float))
         n = len(P)
         near = np.ones(n, bool) if dmin is None else np.atleast_1d(np.asarray(dmin, float)) <= self.reach
-        lift = np.zeros_like(P)
-        L = float(self.cfg.indicator_lift)
+        best = P.max(1) if self.cfg.chasm_hard else None
         for ind in self.indicators:
             k = self.kix[ind["key"]]
             idx = list(ind.get("items") or [])
@@ -382,37 +377,41 @@ class LocatorSet:
                 have = have & np.array([ctx is not None and all(t in ctx[i] for t in toks) for i in range(n)])
             close = np.sqrt(((U - np.asarray(ind["u"], float)[None]) ** 2).sum(1)) <= self.reach
             ok = have & close & near & (P[:, k] >= self.cfg.indicator_floor)
-            if self.cfg.chasm_hard:
-                best = P.max(1)
-                ok &= (P[:, k] >= best - 1e-12) | (best < self.cfg.min_confidence)
-            lift[ok, k] = np.maximum(lift[ok, k], L * float(ind.get("omega", 1.0)))
+            if best is not None:
+                threshold = self.cfg.min_confidence
+                if compete:
+                    threshold = max(threshold, self.cfg.indicator_rival_confidence)
+                ok &= (P[:, k] >= best - 1e-12) | (best < threshold)
+            amount = self.cfg.indicator_lift * float(ind["omega"])
+            if amount > 0 and ok.any():
+                yield ind, k, ok, amount
+
+    def _indicate(self, P: np.ndarray, X, U: Optional[np.ndarray], dmin: Optional[np.ndarray],
+                  ctx: Optional[Sequence[set]] = None, compete: bool = False) -> np.ndarray:
+        lift = np.zeros_like(P)
+        for _, k, ok, amount in self._indicator_matches(P, X, U, dmin, ctx, compete):
+            lift[ok, k] = np.maximum(lift[ok, k], amount)   # one lift per family, no stacking
         if not lift.any():
             return P
         Q = P * np.exp(lift)
         return Q / Q.sum(1, keepdims=True)
 
-    def indicated(self, u: np.ndarray, b=None) -> List[dict]:
+    def indicated(self, u: np.ndarray, b=None, force: Optional[str] = None) -> List[dict]:
         """The indicator notes that lift the reading of the build b at u."""
-        if not self.indicators or b is None:
+        if not self.indicators or b is None or force in self.kix:
             return []
-        x, _a = self.vec(b)
+        x, a = self.vec(b)
+        X, A = np.asarray(x, float)[None], np.asarray(a, float)[None]
         ctx = [self.context(b)]
-        P, dmin, _ = self.read_many(np.asarray(u, float)[None])
-        out = []
-        save_i = self.indicators
-        try:
-            for ind in save_i:
-                self.indicators = [ind]
-                Q = self._indicate(P, np.asarray(x, float)[None], np.asarray(u, float)[None], dmin, ctx)
-                if np.abs(Q - P).sum() > 1e-9:
-                    out.append({"archetype": self.names[ind["key"]], "components": list(ind.get("names") or []),
-                                "review_id": ind.get("review_id")})
-        finally:
-            self.indicators = save_i
-        return out
+        U = np.asarray(u, float)[None]
+        P, dmin, _ = self.read_many(U)
+        P = self._refine_twins(P, X, A, dmin)
+        return [{"archetype": self.names[ind["key"]], "components": list(ind.get("names") or []),
+                 "review_id": ind.get("review_id")}
+                for ind, k, _, _ in self._indicator_matches(P, X, U, dmin, ctx, True) if 0 < P[0, k] < 1]
 
     def refine(self, P: np.ndarray, X, A, dmin: Optional[np.ndarray] = None, U: Optional[np.ndarray] = None,
-               ctx: Optional[Sequence[set]] = None) -> np.ndarray:
+               ctx: Optional[Sequence[set]] = None, *, compete: bool = False) -> np.ndarray:
         """The twin split: for each active twin pair, where the pair holds most of the
         kernel reading (and the build is within reach when dmin is given), re-split the
         pair's mass by the tells; every other archetype, and every other build, is unchanged."""
@@ -421,23 +420,30 @@ class LocatorSet:
             return P
         X = X if hasattr(X, "multiply") else np.atleast_2d(np.asarray(X, float))
         A = np.atleast_2d(np.asarray(A, float))
+        return self._indicate(self._refine_twins(P, X, A, dmin), X, U, dmin, ctx, compete)
+
+    def _refine_twins(self, P, X, A, dmin):
+        pairs = self.active_pairs
+        if not pairs:
+            return P
         XA = X.multiply(A) if hasattr(X, "multiply") else X * A
         near = None if dmin is None else np.atleast_1d(np.asarray(dmin, float)) <= self.reach
-        for q in self.active_pairs:
+        for q in pairs:
             llr = np.asarray(XA @ q["w1"]).ravel() + A @ q["w0"] - np.asarray(XA @ q["w0"]).ravel()
             P = self._split(P, q["a"], q["b"], llr, near)
-        return self._indicate(P, X, U, dmin, ctx)
+        return P
 
     def onehot(self, key: str) -> np.ndarray:
         p = np.zeros(len(self.keys)); p[self.kix[key]] = 1.0
         return p
 
     def note(self, u: np.ndarray, b=None, xa=None, force: Optional[str] = None,
-             transient: bool = False) -> np.ndarray:
+             transient: bool = False, *, compete: bool = False, remember: bool = True) -> np.ndarray:
         """Fine reading of the build b at u, remembered for the review barrier (which
         only sees coordinates). force: an archetype key the caller chose.
         transient: a query's reading, forgotten at the next query
-        (forget_query), so an answer never depends on earlier questions."""
+        (forget_query), so an answer never depends on earlier questions.
+        compete lets a new query's indicator challenge a tentative family."""
         u = np.asarray(u, float)
         if transient:
             q = self.__dict__.setdefault("_qnotes", {})
@@ -450,12 +456,14 @@ class LocatorSet:
         elif self.refining and (b is not None or xa is not None):
             x, a = xa if xa is not None else self.vec(b)
             ctx = [self.context(b)] if b is not None else None
-            p = self.refine(P, np.asarray(x, float)[None], np.asarray(a, float)[None], dmin, u[None], ctx)[0]
+            p = self.refine(P, np.asarray(x, float)[None], np.asarray(a, float)[None], dmin, u[None], ctx,
+                            compete=compete)[0]
         else:
             p = P[0]
-        if len(self._fine) > 100000:
-            self._fine.clear()
-        self._fine[u.tobytes()] = p
+        if remember:
+            if len(self._fine) > 100000:
+                self._fine.clear()
+            self._fine[u.tobytes()] = p
         return p
 
     def forget_query(self) -> None:
@@ -594,15 +602,17 @@ class LocatorSet:
             hit = m[1][u.tobytes()] = self.read_many(u[None])
         return hit[0].copy(), hit[1].copy(), hit[2].copy()
 
-    def read(self, u: np.ndarray, b=None, xa=None, force: Optional[str] = None) -> ArchetypeReading:
+    def read(self, u: np.ndarray, b=None, xa=None, force: Optional[str] = None, *,
+             compete: bool = False) -> ArchetypeReading:
         """The archetype at u. With the build b (or its picks and availability xa), the
-        fine reading; force: an archetype key the caller chose (always located)."""
+        fine reading; force: an archetype key the caller chose (always located).
+        compete gives an independent query reading without storing it as review evidence."""
         if not self.locators:
             return ArchetypeReading(None, 0.0, {}, None, float("inf"), False, 0.0)
         Pc, dmin, j = self.read_many(np.asarray(u)[None])
         pc = Pc[0]
         fine = b is not None or xa is not None or force is not None
-        p = self.note(u, b, xa, force) if fine else pc
+        p = self.note(u, b, xa, force, compete=compete, remember=not compete) if fine else pc
         k = int(p.argmax())
         forced = force is not None and force in self.kix
         located = forced or bool(dmin[0] <= self.reach and p[k] >= self.cfg.min_confidence)

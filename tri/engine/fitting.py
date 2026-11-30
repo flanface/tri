@@ -43,6 +43,7 @@ class _Fitting:
         plus every active review (corrected builds, weighted). Seconds."""
         if self.data is None:
             raise RuntimeError("fit() first")
+        self._answer_cache.clear()
         t0 = time.time()
         self.data = self._pathfinder_rows(self.data)
         self._ledger_and_rules()
@@ -374,7 +375,7 @@ class _Fitting:
             Z = RowStack(self._Zdata, sel)
         self._worth = FieldWorth(data, Z, self.cfg.worth, touched=tm, conditions=conds, review_rows=rev,
                                  barrier=self._chasm if self._barrier_on() else None,
-                                 chasm_corpus=self.cfg.locators.chasm_corpus)
+                                 chasm_corpus=self.cfg.locators.chasm_corpus, space_cfg=self.space.cfg)
         ct = self.patches.change_times()
         self._worth.set_change_times({self.catalog.index[i]: t for i, t in ct.items() if i in self.catalog.index})
         rt = self.patches.release_times()
@@ -433,6 +434,7 @@ class _Fitting:
     def migrate(self, new_catalog: Catalog, renames: Optional[Dict[str, str]] = None, refit: bool = True) -> dict:
         """Move to a new catalog (new game data). Corpus builds and reviews are
         kept and remapped (renames followed, removed items dropped), then refit."""
+        self._answer_cache.clear()
         ren = dict(renames or {})
         self.data = remap_matrix(self.data, new_catalog, ren, cache_dir=getattr(self, "_run_path", None)) if self.data is not None else None
         revs = [remap_review(r, ren, new_catalog) for r in self.reviews]
@@ -500,6 +502,7 @@ class _Fitting:
         changed = sorted(i for i in self.catalog.ids if i in ext.index and i not in retired
                          and core(self.catalog.items[i]) != core(ext.items[i]))
         prior = self._kind_prior()
+        self._answer_cache.clear()
         self._worth = None                             # freed before the corpus is remapped
         r_old = self.space.solve_latent(self.data)     # memoised; unchanged by the extension (zero rows)
         self.space.extend(ext, {i: prior.get(ext.items[i].kind, 0.05) for i in added})

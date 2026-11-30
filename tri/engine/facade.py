@@ -73,6 +73,7 @@ class Tri(_Fitting, _Archetypes, _Reviewing, _Answering, _Persist):
         self._note_worth: List[dict] = []               # indicator / core / avoid notes, for worth
         self.sidegrades: List[Sidegrade] = []
         self.load_info: Dict[str, str] = {}
+        self._answer_cache: dict = {}
 
     # ------------------------------------------------------------ load cache
     LATENTS = "latents.npy"

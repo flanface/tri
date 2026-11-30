@@ -50,6 +50,39 @@ The [notebooks](notebooks) explain the review-based predictor using small, runna
 - [Mathematics and implementation](notebooks/01_review_math.ipynb)
 - [Python API usage](notebooks/02_python_usage.ipynb)
 
+### Offline evaluation
+
+```sh
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 PYTHONHASHSEED=0 python -m scripts.evaluate \
+  --builds /data/normalized-builds.json --catalog /data/catalog.json \
+  --patches /data/patches.json --cutoff PATCH_UNIX_SECONDS \
+  --run /data/run --snapshot /data/review-snapshot.json \
+  --output /tmp/tri-evaluation.json
+```
+
+Use the corpus arguments, the review arguments, or both. The script does not fetch data. The
+corpus input is an array of `build_to_dict` records with catalog item IDs, Unix timestamps, and
+optional `meta.lineage_id` values. A supplied cutoff trains only on rows strictly before it, tests
+on or after it, and drops pre-cutoff rows that share a lineage or duplicate signature with test
+rows. Missing dates are excluded from the temporal split. Both corpus splits fit fresh models with
+no review memory. `--config` takes a full `TriConfig.to_dict()` JSON; keep the config, seed, and
+inputs fixed when comparing results. For a strict historical replay, supply a catalog and patch log
+appropriate to the cutoff. The script excludes patches dated at or after that cutoff from fitting.
+
+Recall is pooled over masked picks. Talent and mantra counts are capped at the original build's
+counts, without overriding game constraints. Region buckets are assigned using the unmasked target,
+not passed to completion. Rates are listed for every item observed on either side. The report
+includes the largest pairwise co-occurrence differences and the mean absolute difference over all
+observed pairs. Exact slot-count share and size histograms expose underfilling.
+
+Review F1 pools add/remove edits on the newest review of each build, holding out that build's
+reviews and reviews of builds at similarity ≥ 0.95. Use a local copy of a fitted run not trained on the test
+reviews; the standard loader may populate derived caches in its directory. The optional local
+database export loads fixed locators, rules, values and answers for
+all folds; it therefore evaluates holding out reviews, not all external evidence. Full-log
+agreement and the number of exactly reproduced active reviews are reported separately. Store
+reports and any private inputs outside the repository.
+
 ## Acknowledgements
 
 - Talent and mantra requirements from [pocamind/data](https://github.com/pocamind/data).

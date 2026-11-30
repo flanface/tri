@@ -45,7 +45,7 @@ class _Completion:
                         req[y] = (REVIEW, "review", f"{it} needs {', '.join(v[7])} (review {v[2]}, "
                                                     f"similarity {v[3]:.2f})" + self._note(v[2]), v[2])
                         s.req_why[y] = (Reason.SYNERGY_WITH.value, [it])
-        for it in sorted(getattr(self, "wanted", None) or ()):   # "do you want X?" yes: take it
+        for it in sorted(self.wanted):                          # "do you want X?" yes: take it
             t = self.c.index.get(it)                             # (still subject to the cap and slots)
             if t is not None and it not in req and it not in blocked and (it in sel or s.ctx.avail[t]):
                 req[it] = (REVIEW, "answer", f"you said you want {it}", None)
@@ -181,7 +181,7 @@ class _Completion:
             old = memory.get(k)
             if old is None or not self._binds(old) or self._general(old) or float(v[3]) > float(old[3]):
                 memory[k] = v
-                self._mver = getattr(self, "_mver", 0) + 1      # invalidates _review_sides
+                self._mver += 1                               # invalidates _review_sides
 
     # ------------------------------------------------------------ addition order
     @property
@@ -198,12 +198,12 @@ class _Completion:
 
     @property
     def _ban(self) -> Set[str]:
-        return getattr(self, "_ban_set", None) or set()
+        return self._ban_set
 
     def _prereq_only(self, it: str, sel: Set[str]) -> bool:
         """it is a prerequisite that the corpus takes almost only with one of the
         talents it unlocks (solo share below prereq_solo_min), and none is picked."""
-        solo = (getattr(self, "solo", None) or {}).get(it)
+        solo = self.solo.get(it)
         if solo is None or solo >= self.cfg.prereq_solo_min:
             return False
         return not any(d in sel for d in self._dependants.get(it, ()))

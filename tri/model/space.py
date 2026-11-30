@@ -46,7 +46,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
-from typing import Dict, List, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 import scipy.sparse as sp
@@ -54,7 +54,7 @@ import scipy.sparse as sp
 from tri.core.catalog import Catalog
 from tri.core.types import Build
 from tri.model.defs import ConceptReading, FieldPoint, SpaceConfig
-from tri.model.matrix import CONTEXT_FIELDS, BuildMatrix
+from tri.model.matrix import CONTEXT_FIELDS, BuildMatrix, before_item_time
 
 
 def sigmoid(x: np.ndarray) -> np.ndarray:
@@ -81,9 +81,11 @@ class _Adam:
 class ConceptSpace:
     """Fit with ConceptSpace.fit(bm); coordinates with .coords(bm) or .project(build)."""
 
-    def __init__(self, catalog: Catalog, cfg: Optional[SpaceConfig] = None):
+    def __init__(self, catalog: Catalog, cfg: Optional[SpaceConfig] = None, *,
+                 metric_weights: Optional[Callable[[BuildMatrix, np.ndarray, np.ndarray], np.ndarray]] = None):
         self.c = catalog
         self.cfg = cfg or SpaceConfig()
+        self.weight_fn = self._variance_weights if metric_weights is None else metric_weights
         self.tokens: List[str] = []
         self.fields: Tuple[str, ...] = CONTEXT_FIELDS
         self.beta = self.G = self.O = self.V = self.E = None
@@ -101,6 +103,7 @@ class ConceptSpace:
         self.explained: float = float("nan")          # deviance explained vs the pick-rate-only model
         self.fitted = None                             # [N] bool: items the field was fitted with
         self.validation: Dict[str, object] = {}        # held-out deviance, best / stopped step, curve
+        self._rel = None
 
     # ------------------------------------------------------------ inputs
     def stat_steps(self, hi: np.ndarray) -> np.ndarray:
@@ -180,11 +183,11 @@ class ConceptSpace:
 
     def _released(self, rows, A: np.ndarray) -> np.ndarray:
         """A with entries of items released after the (corpus) build set to 0."""
-        rel = getattr(self, "_rel", None)
+        rel = self._rel
         if rel is None:
             return A
         rt, ts, rev = rel
-        return A * ~((ts[rows, None] < rt[None, :]) & ~rev[rows, None])
+        return A * ~before_item_time(ts[rows], rt, rev[rows])
 
     def _masked(self, bm: BuildMatrix, rows, rng) -> dict:
         S, C, X, A = self._inputs_raw(bm, rows)
@@ -261,7 +264,7 @@ class ConceptSpace:
                 S, C, X, A = self._inputs(bm, rows)
                 A = self._released(rows, A)
                 if np.isfinite(ct).any():
-                    A = A * np.where((ts[rows, None] < ct[None, :]) & ~rev[rows, None], f.patch_factor, 1.0)
+                    A = A * np.where(before_item_time(ts[rows], ct, rev[rows]), f.patch_factor, 1.0)
                 Z = C @ self.E + r[rows]
                 L = self.beta + S @ self.G.T + C @ self.O.T + Z @ self.V.T
                 wb = w[rows] / w[rows].sum()
@@ -336,7 +339,7 @@ class ConceptSpace:
         rows = np.arange(len(bm)) if rows is None else np.asarray(rows)
         if Y is None:
             Y = self._y_rows(bm, rows, self.solve_latent(bm, rows))
-        om = self._variance_weights(bm, rows, Y)
+        om = self.weight_fn(bm, rows, Y)
         if self.cfg.metric_calibrate:
             om = om * self._calibration(Y, om)
         return om

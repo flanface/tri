@@ -112,7 +112,7 @@ class _Constraints:
         fire on a build located in a family outside its home. Foundational rules
         (spread over the corpus by construction) and category rules are unchanged."""
         rs = self.rb.firing(s.ctx, pass_)
-        home = getattr(self, "rule_home", None)
+        home = self.rule_home
         if not home or s.family is None:
             return rs
         return [r for r in rs if r.pass_ != CENTRAL or r.key not in home or s.family in home[r.key]]
@@ -157,7 +157,7 @@ class _Constraints:
         """{x: {y, ...}} from binding "x is a sidegrade to y" claims, both ways
         (weak: under this archetype, through ledger reach; strong: anywhere).
         Kept on s until its memory changes (_merge_extra is the only writer)."""
-        key = (id(s.memory), len(s.memory), getattr(self, "_mver", 0))
+        key = (id(s.memory), len(s.memory), self._mver)
         hit = s.__dict__.get("_rsides")
         if hit is not None and hit[0] == key:
             return hit[1]

@@ -13,6 +13,16 @@ from tri.core.types import Build
 CONTEXT_FIELDS: Tuple[str, ...] = ("Oath", "Murmur")
 
 
+def before_item_time(build_times, item_times, is_review=None):
+    """Row-by-item mask for builds predating an event, optionally exempting reviews.
+
+    The inputs can be NumPy arrays or Torch tensors. Callers normalize unknown
+    timestamps before calling this function.
+    """
+    before = build_times[:, None] < item_times[None, :]
+    return before if is_review is None else before & ~is_review[:, None]
+
+
 def context_tokens(b: Build, fields: Sequence[str] = CONTEXT_FIELDS) -> List[str]:
     """["oath:<value>", "murmur:<value>"] from Build.meta (keys matched case-insensitively)."""
     m = {str(k).lower(): v for k, v in (b.meta or {}).items()}
